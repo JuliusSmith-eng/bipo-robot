@@ -74,8 +74,11 @@
     <button id="bFace" class="native">Слежение за лицом: вкл</button>
     <button id="bLimit">Лимит фраз: 100</button>
     <button id="bForget">Сбросить память</button>
+    <button id="bNight" class="native">Ночной режим</button>
+    <button id="bWake" class="native">Просыпаться: 7:30</button>
     <button id="bAndroid" class="native">Настройки Android</button>
     <button id="bHome" class="native">Выбрать главный экран</button>
+    <button id="bExit" class="native">Выход</button>
     <button id="bClose">Закрыть</button>
   </div>
   <div id="words" style="display:none;margin-bottom:16px"></div>
@@ -227,6 +230,7 @@ window.bipoNativeEvent=function(type,val){
   else if(type==='heard'){heard(val);}
   else if(type==='light'){onLight(parseFloat(val));}
   else if(type==='face'){onFace(val);}
+  else if(type==='morning'){exitNight(true);}
   else if(type==='eyes'){eyesState=val;eyesStatus();}
   else if(type==='said'){onSaid(val);}
   else if(type==='near'){onNear(val==='true');}
@@ -277,6 +281,7 @@ var zs=[], nextZ=0, nextSnore=0;
 var down=null, holdTimer=null, taps=[], petDist=0, menuOpen=false;
 cv.addEventListener('pointerdown',function(e){
   if(menuOpen)return;
+  if(nightMode){exitNight(false);return;}
   touchLife();
   down={x:e.clientX,y:e.clientY,t:now(),moved:false,lx:e.clientX,ly:e.clientY};
   petDist=0;
@@ -430,7 +435,7 @@ function findCommand(text){
   return null;
 }
 function heard(text){
-  if(parrotWaiting)return;
+  if(parrotWaiting||nightMode)return;
   text=String(text||'').replace(/\[unk\]/g,'').replace(/\s+/g,' ').trim();
   if(!text)return;
   var withName=false, i;
@@ -457,6 +462,7 @@ function doCommand(c){
   interact(c.mind||'talk');
   if(sp==='dance')MIND.did('dance');
   if(sp==='parrot'){parrotListen();return;}
+  if(sp==='night'){goodNight();return;}
   if(sp==='babble'){if(!parrotRandom()){lastSay=0;say('не знаю слов...');setTimeout(parrotListen,1500);}return;}
   if(sp==='owner'){
     lastSay=0;
@@ -556,7 +562,7 @@ function onLight(v){
   }
 }
 function onNear(isNear){
-  if(!isNear)return;
+  if(!isNear||nightMode)return;
   if(emo==='asleep'){blinkNow();return;}            // во сне только шевельнётся
   touchLife();interact('tap');
   gazeT.x=0;gazeT.y=-.1;nextSaccade=now()+2500;
@@ -566,6 +572,7 @@ function onNear(isNear){
 // и сразу, если заряд упал ещё на 3%.
 var lastHungry=0, hungryLevel=101;
 function checkHunger(){
+  if(nightMode)return;
   var p=lastPower;
   if(!p||p.charging||p.level<0||p.level>10){hungryLevel=101;return;}
   var t=now();
@@ -576,7 +583,7 @@ function checkHunger(){
   lastSay=0;quietUntil=0;say('хочу кушать');
 }
 function onPower(p){
-  if(lastPower&&p.charging!==lastPower.charging){
+  if(lastPower&&p.charging!==lastPower.charging&&!nightMode){
     touchLife();
     if(p.charging){setEmo('happy',1800,true);lastSay=0;say('ням!');}
     else{if(emo==='asleep')wake();setEmo('surprised',1500,true,'sad');lastSay=0;say('ой!');}
@@ -687,9 +694,10 @@ function wordsPanel(){
 var faceTrack=store('bipoFaceTrack')!=='0';
 var face=null, faceAt=0, faceGoneAt=0, eyesState='off', lastClose=0;
 function syncEyes(){
-  if(NATIVE&&NATIVE.eyes)NATIVE.eyes(faceTrack&&emo!=='asleep');
+  if(NATIVE&&NATIVE.eyes)NATIVE.eyes(faceTrack&&emo!=='asleep'&&!nightMode);
 }
 function onFace(v){
+  if(nightMode)return;
   var t=now();
   if(v==='none'){if(face)faceGoneAt=t;face=null;return;}
   var p=v.split(',');
@@ -711,12 +719,43 @@ function eyesStatus(){
   el.textContent=NATIVE?('Камера: '+st+(face?' · вижу лицо':'')):'';
 }
 
+/* ---------- Ночной режим ----------
+   «Бип, спокойной ночи» или кнопка в меню: Бипо засыпает, экран чёрный и гаснет сам
+   (по таймауту экрана Android), микрофон и камера выключены — он ничего не слышит.
+   Просыпается от касания экрана или сам утром (будильник Android, время в меню). */
+var nightMode=store('bipoNight')==='1';
+var WAKE_OPTS=[-1,360,390,420,450,480,540];               // выкл, 6:00 … 9:00
+var wakeAt=parseInt(store('bipoWakeAt')||'450',10);if(WAKE_OPTS.indexOf(wakeAt)<0)wakeAt=450;
+function wakeLabel(){return wakeAt<0?'выкл':(Math.floor(wakeAt/60)+':'+('0'+wakeAt%60).slice(-2));}
+function enterNight(silent){
+  nightMode=true;store('bipoNight','1');
+  face=null;parrotWaiting=false;zs=[];
+  setEmo('asleep',0,false);
+  if(NATIVE&&NATIVE.night)NATIVE.night(true,wakeAt);
+  if(!silent)tone(500,250,.6,'sine',.06);
+}
+function exitNight(morning){
+  if(!nightMode)return;
+  nightMode=false;store('bipoNight','0');
+  if(NATIVE&&NATIVE.night)NATIVE.night(false,-1);
+  touchLife();wake();
+  lastSay=0;quietUntil=0;
+  if(morning)say(ownerName()?'доброе утро, '+ownerName()+'!':'доброе утро!');
+  setTimeout(syncEyes,500);
+}
+function goodNight(){
+  setEmo('sleepy',2500,false);lastSay=0;
+  say(ownerName()?'спокойной ночи, '+ownerName()+'...':'спокойной ночи...');
+  setTimeout(function(){enterNight(false);},2800);
+}
+
 /* ---------- Логика ---------- */
 var nextIdle=now()+9000;
 function clamp(v,a,b){return v<a?a:v>b?b:v;}
 function rnd(a,b){return a+Math.random()*(b-a);}
 
 function update(dt){
+  if(nightMode)return;                                      // ночью ничего не происходит
   var t=now(), idle=t-lastInteract;
   if(emoUntil&&t>emoUntil){
     var n=emoNext;
@@ -874,6 +913,7 @@ function drawHalo(x,y,w,h,pad){
 
 function draw(t){
   g.fillStyle='#000';g.fillRect(0,0,W,H);
+  if(nightMode)return;                                      // ночью экран полностью чёрный
   var ca=clockUntil>t?Math.min(1,(clockUntil-t)/300):0;
   if(ca>=1){drawClock(1);return;}
   var ew=Math.min(W*.27,H*.42), eh=ew*1.15, dist=ew*1.55;
@@ -942,6 +982,7 @@ function startRobot(){
   if(!ownerName())setTimeout(askName,4500);              // первое знакомство
   document.getElementById('start').style.display='none';
   touchLife();
+  if(nightMode){setTimeout(function(){enterNight(true);},1600);return;}  // перезапуск ночью — спим дальше
   setEmo('asleep',700,false,'surprised');
   setTimeout(function(){if(emo==='surprised'||emo==='neutral')setEmo('happy',1800,true);},1700);
   setTimeout(function(){say(ROBOT_NAME+'!');},2200);
@@ -992,6 +1033,18 @@ document.getElementById('gear').addEventListener('click',voiceStatus);
 document.getElementById('gear').addEventListener('click',mindStatus);
 document.getElementById('bOwner').addEventListener('click',function(){closeMenu();askName();});
 document.getElementById('bWords').addEventListener('click',wordsPanel);
+document.getElementById('bNight').addEventListener('click',function(){closeMenu();goodNight();});
+var bW=document.getElementById('bWake');
+bW.textContent='Просыпаться: '+wakeLabel();
+bW.addEventListener('click',function(){
+  wakeAt=WAKE_OPTS[(WAKE_OPTS.indexOf(wakeAt)+1)%WAKE_OPTS.length];
+  store('bipoWakeAt',String(wakeAt));bW.textContent='Просыпаться: '+wakeLabel();
+});
+document.getElementById('bExit').addEventListener('click',function(){
+  if(!confirm('Выключить Бипо? Микрофон и камера отключатся, откроется обычный рабочий стол. Включить снова — значок «Бипо» среди приложений.'))return;
+  closeMenu();setEmo('sleepy',1500,false);lastSay=0;say('пока...');
+  setTimeout(function(){if(NATIVE&&NATIVE.exit)NATIVE.exit();},1500);
+});
 document.getElementById('gear').addEventListener('click',eyesStatus);
 var bF=document.getElementById('bFace');
 function faceLabel(){bF.textContent='Слежение за лицом: '+(faceTrack?'вкл':'выкл');}

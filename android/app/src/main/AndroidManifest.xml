@@ -7,6 +7,8 @@
     <!-- Start Bipo after the phone is switched on -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Night mode: turn the screen on again in the morning -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Front camera: only to find where your face is (nothing is shown or saved) -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera.front" android:required="false" />
@@ -43,6 +45,10 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+
+        <receiver
+            android:name=".MorningReceiver"
+            android:exported="false" />
 
         <receiver
             android:name=".BootReceiver"

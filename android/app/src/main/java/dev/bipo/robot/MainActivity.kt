@@ -62,9 +62,16 @@ class MainActivity : Activity() {
         }
     }
 
+    private val prefs by lazy { getSharedPreferences("bipo", MODE_PRIVATE) }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // "Exit" pressed earlier: Bipo stays off. As the home screen it just hands over
+        // to the normal launcher. Tapping the Bipo app icon turns Bipo on again.
+        if (intent.hasCategory(Intent.CATEGORY_LAUNCHER)) prefs.edit().putBoolean("exited", false).apply()
+        if (prefs.getBoolean("exited", false)) { openOtherHome(); finish(); return }
 
         // Screen never sleeps and shows Bipo even above the lock screen.
         @Suppress("DEPRECATION")
@@ -150,7 +157,59 @@ class MainActivity : Activity() {
     }
 
     /** Run JavaScript in the page (always on the UI thread). */
-    private fun js(code: String) = runOnUiThread { web.evaluateJavascript(code, null) }
+    private fun js(code: String) = runOnUiThread { if (::web.isInitialized) web.evaluateJavascript(code, null) }
+
+    // ---------- Night mode and exit ----------
+
+    /**
+     * Night: microphone and camera off, screen as dark as possible and allowed to switch off
+     * by itself (normal screen timeout). [wakeAt] = minutes after midnight to wake up, or -1.
+     */
+    private fun setNight(on: Boolean, wakeAt: Int) {
+        val lp = window.attributes
+        if (on) {
+            ears.stop()
+            eyesWanted = false
+            eyes.stop()
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            lp.screenBrightness = 0f
+            MorningAlarm.set(this, wakeAt)
+        } else {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            MorningAlarm.set(this, -1)
+            if (hasMic()) ears.start()
+        }
+        window.attributes = lp
+    }
+
+    /** Switch Bipo off completely and show the normal launcher. */
+    private fun exitBipo() {
+        prefs.edit().putBoolean("exited", true).apply()
+        MorningAlarm.set(this, -1)
+        openOtherHome()
+        finish()
+    }
+
+    /** Start the phone's normal home screen (not Bipo). */
+    private fun openOtherHome() {
+        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val other = packageManager.queryIntentActivities(home, 0)
+            .firstOrNull { it.activityInfo.packageName != packageName }
+        if (other != null) {
+            startActivity(Intent(home).setClassName(other.activityInfo.packageName, other.activityInfo.name)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    /** Morning alarm or Home button while Bipo is running. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(MorningAlarm.EXTRA, false)) {
+            setNight(false, -1)
+            js("window.bipoNativeEvent&&bipoNativeEvent('morning','true')")
+        }
+    }
 
     /** Everything here is callable from JavaScript as BipoNative.xxx(). */
     inner class Bridge {
@@ -177,6 +236,14 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun senses() = startSenses()
+
+        /** Night mode on/off. wakeAt = minutes after midnight (7:30 = 450) or -1. */
+        @JavascriptInterface
+        fun night(on: Boolean, wakeAt: Int) = runOnUiThread { setNight(on, wakeAt) }
+
+        /** "Exit" button: microphone, camera, everything off; normal home screen. */
+        @JavascriptInterface
+        fun exit() = runOnUiThread { exitBipo() }
 
         /** Turn face tracking on (awake) or off (asleep: saves battery). */
         @JavascriptInterface
@@ -257,14 +324,17 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (!::web.isInitialized) return
         web.onResume()
         if (eyesWanted && hasCamera()) eyes.start()
         js("window.bipoNativeEvent&&bipoNativeEvent('resume',true)")
     }
 
     override fun onPause() {
-        eyes.stop()                 // other apps (or Android settings) may need the camera
-        web.onPause()
+        if (::web.isInitialized) {
+            eyes.stop()             // other apps (or Android settings) may need the camera
+            web.onPause()
+        }
         super.onPause()
     }
 
@@ -273,13 +343,16 @@ class MainActivity : Activity() {
     override fun onBackPressed() {}
 
     override fun onDestroy() {
-        ears.stop()
-        eyes.stop()
-        senses.stop()
-        tts?.shutdown()
-        web.destroy()
+        if (::web.isInitialized) {
+            ears.stop()
+            eyes.stop()
+            senses.stop()
+            tts?.shutdown()
+            web.destroy()
+        }
         super.onDestroy()
     }
+
 }
 
 /** App version for the settings menu (kept here to avoid enabling BuildConfig). */

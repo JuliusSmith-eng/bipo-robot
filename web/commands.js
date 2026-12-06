@@ -8,7 +8,8 @@
      emotion  — эмоция на лице (neutral, happy, sad, angry, surprised, sleepy, asleep, curious, love, dizzy)
      say      — что сказать (одно слово выбирается случайно); пусто — только писк
      special  — особое поведение: sleep, wake, dance, clock, quiet, look, owner,
-                parrot (выучить слово), babble (сказать выученное)
+                parrot (выучить слово), babble (сказать выученное),
+                night (ночной режим: экран гаснет, микрофон выключается до утра)
      mind     — как это влияет на настроение (mind.js): praise, scold, play, greet; по умолчанию talk
 */
 window.BIPO_COMMANDS = {
@@ -18,7 +19,7 @@ window.BIPO_COMMANDS = {
     { phrases: ["привет", "здравствуй", "приветик", "хай"], emotion: "happy", mind: "greet", say: ["привет!", "ура!"] },
     { phrases: ["пока", "до свидания"], emotion: "sad", say: ["пока...", "ой..."] },
     { phrases: ["доброе утро"], emotion: "happy", special: "wake", say: ["утро!", "ура!"] },
-    { phrases: ["спокойной ночи"], emotion: "sleepy", special: "sleep", say: ["спать..."] },
+    { phrases: ["спокойной ночи", "ночной режим", "иди спать до утра"], special: "night" },
     { phrases: ["спать", "спи", "иди спать", "отдыхай"], emotion: "sleepy", special: "sleep", say: ["спать..."] },
     { phrases: ["проснись", "вставай", "подъём"], special: "wake", say: ["а?", "ой!"] },
     { phrases: ["танцуй", "потанцуй", "давай танцевать", "давай поиграем", "поиграем"], special: "dance", mind: "play", say: ["ура!"] },

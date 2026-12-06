@@ -31,6 +31,7 @@ class Ears(private val context: Context, private val onEvent: (String, String) -
     private var model: Model? = null
     @Volatile private var grammar: String? = null   // new phrase list from JavaScript
     @Volatile private var running = false
+    @Volatile private var generation = 0             // each start() gets a new number; old loops then quit
     @Volatile var muteUntil = 0L                     // ignore sound while Bipo speaks
 
     // ---- Parrot: listen to one phrase with the full dictionary ----
@@ -49,7 +50,8 @@ class Ears(private val context: Context, private val onEvent: (String, String) -
     fun recordClip() { clipRequest = true }
 
     fun start() {
-        if (running || model != null) return
+        if (running) return
+        if (model != null) { startLoop(); return }        // after stop(): model is already loaded
         onEvent("ears", "loading")
         // The model is inside the APK (assets/model-ru). Vosk needs real files,
         // so on the first start it is copied to the app folder (takes ~10 seconds, once).
@@ -58,7 +60,10 @@ class Ears(private val context: Context, private val onEvent: (String, String) -
             { e: java.io.IOException -> onEvent("ears", "error " + e.message) })
     }
 
+    private var lastGrammar: String? = null
+
     fun setGrammar(json: String) {
+        lastGrammar = json
         grammar = json
     }
 
@@ -101,24 +106,36 @@ class Ears(private val context: Context, private val onEvent: (String, String) -
         if (text.isNotBlank()) onEvent("heard", text)
     }
 
+    /** Release the microphone (night mode, exit). start() turns it back on. */
     fun stop() {
         running = false
+        generation++
+        clip = null
     }
 
     @SuppressLint("MissingPermission") // checked by MainActivity before start()
     private fun startLoop() {
         val m = model ?: return
+        val myGen = ++generation
         running = true
         Thread({
             val rate = 16000
             val minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-            val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate,
-                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, rate))
-            if (rec.state != AudioRecord.STATE_INITIALIZED) {
+            // After stop() the previous loop may need a moment to release the microphone.
+            var rec: AudioRecord? = null
+            for (attempt in 1..10) {
+                val r = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate,
+                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, rate))
+                if (r.state == AudioRecord.STATE_INITIALIZED) { rec = r; break }
+                r.release()
+                Thread.sleep(300)
+            }
+            if (rec == null) {
                 onEvent("ears", "error microphone busy")
-                running = false
+                if (generation == myGen) running = false
                 return@Thread
             }
+            grammar = lastGrammar                          // same phrase list as before stop()
             var recognizer: Recognizer? = null
             val buf = ShortArray(rate / 10) // 100 ms
 
@@ -134,7 +151,7 @@ class Ears(private val context: Context, private val onEvent: (String, String) -
             rec.startRecording()
             onEvent("ears", "ready")
             try {
-                while (running) {
+                while (running && generation == myGen) {
                     val n = rec.read(buf, 0, buf.size)
                     if (n <= 0) continue
 
@@ -195,7 +212,8 @@ class Ears(private val context: Context, private val onEvent: (String, String) -
                 rec.release()
                 recognizer?.close()
                 freeRecognizer?.close()
-                running = false
+                freeRecognizer = null
+                if (generation == myGen) running = false
             }
         }, "bipo-ears").start()
     }
