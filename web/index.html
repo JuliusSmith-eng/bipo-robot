@@ -641,23 +641,49 @@ function onClip(info){
   setEmo('happy',1500,false);
   setTimeout(function(){playClip(info.id);},500);
 }
+// Сдвиг тона без «ускорения плёнки»: короткие кусочки (40 мс) звука читаются быстрее
+// (тон выше в pitch раз) и складываются внахлёст с плавными краями. tempo — скорость речи.
+function pitchShift(src,pitch,tempo){
+  var G=640, H=G/4, outLen=Math.floor(src.length/tempo), out=new Float32Array(outLen+G), win=new Float32Array(G), k, o;
+  for(k=0;k<G;k++)win[k]=.5-.5*Math.cos(2*Math.PI*k/G);
+  for(o=0;o<outLen;o+=H){
+    var start=o*tempo;
+    for(k=0;k<G;k++){
+      var pos=start+k*pitch, i0=Math.floor(pos);
+      if(i0+1>=src.length)break;
+      var fr=pos-i0;
+      out[o+k]+=(src[i0]*(1-fr)+src[i0+1]*fr)*win[k];
+    }
+  }
+  for(k=0;k<out.length;k++)out[k]*=.5;                       // 4 кусочка внахлёст с окном Ханна ≈ ×2
+  return out.subarray(0,outLen);
+}
 // Сыграть слово роботским голосом. Возвращает длительность в мс (0 — не получилось).
 function playClip(id){
   if(!ac||muted||now()<quietUntil||!NATIVE||!NATIVE.clipData)return 0;
   var b64=NATIVE.clipData(id);
   if(!b64){parrotSave(parrotList().filter(function(x){return x.id!==id;}));return 0;}
-  var bin=atob(b64), n=bin.length>>1, buf=ac.createBuffer(1,n,16000), d=buf.getChannelData(0), i;
-  for(i=0;i<n;i++){var v=bin.charCodeAt(2*i)|(bin.charCodeAt(2*i+1)<<8);if(v>32767)v-=65536;d[i]=v/32768;}
-  var rate=1.35+Math.random()*.15, t0=ac.currentTime+.02, dur=n/16000/rate;
-  var src=ac.createBufferSource();src.buffer=buf;src.playbackRate.value=rate;
-  var dry=ac.createGain();dry.gain.value=.55;
-  var ring=ac.createGain();ring.gain.value=0;                  // сигнал × синусоида = металл
-  var osc=ac.createOscillator();osc.frequency.value=55+Math.random()*25;
-  var depth=ac.createGain();depth.gain.value=.9;osc.connect(depth);depth.connect(ring.gain);
-  var hp=ac.createBiquadFilter();hp.type='highpass';hp.frequency.value=350;
-  var boost=ac.createGain();boost.gain.value=2.2;
-  src.connect(dry);src.connect(ring);dry.connect(hp);ring.connect(hp);hp.connect(boost);boost.connect(master);
-  src.start(t0);osc.start(t0);osc.stop(t0+dur+.05);
+  var bin=atob(b64), n=bin.length>>1, raw=new Float32Array(n), i;
+  for(i=0;i<n;i++){var v=bin.charCodeAt(2*i)|(bin.charCodeAt(2*i+1)<<8);if(v>32767)v-=65536;raw[i]=v/32768;}
+  // Тон на октаву выше (немного случайно, чтобы не звучало одинаково), речь чуть быстрее.
+  var shifted=pitchShift(raw,1.9+Math.random()*.25,1.15);
+  var pk0=0;for(i=0;i<shifted.length;i++)pk0=Math.max(pk0,Math.abs(shifted[i]));
+  var norm=Math.min(8,.6/Math.max(pk0,1e-4));                     // тихую запись делаем громче
+  for(i=0;i<shifted.length;i++)shifted[i]*=norm;
+  var buf=ac.createBuffer(1,shifted.length,16000);buf.getChannelData(0).set(shifted);
+  var t0=ac.currentTime+.02, dur=shifted.length/16000;
+  // + лёгкий металлический призвук (короткое эхо) и полоса маленького динамика
+  var src=ac.createBufferSource();src.buffer=buf;
+  var hp=ac.createBiquadFilter();hp.type='highpass';hp.frequency.value=300;
+  var pk=ac.createBiquadFilter();pk.type='peaking';pk.frequency.value=2200;pk.Q.value=1.2;pk.gain.value=6;
+  var dl=ac.createDelay(.05);dl.delayTime.value=.006;          // 6 мс — «жестяной» оттенок
+  var fb=ac.createGain();fb.gain.value=.35;
+  var wet=ac.createGain();wet.gain.value=.45;
+  var boost=ac.createGain();boost.gain.value=1;
+  src.connect(hp);hp.connect(pk);pk.connect(boost);
+  pk.connect(dl);dl.connect(fb);fb.connect(dl);dl.connect(wet);wet.connect(boost);
+  boost.connect(master);
+  src.start(t0);
   soundUntil=Math.max(soundUntil,now()+dur*1000+300);
   if(NATIVE.muteEars)NATIVE.muteEars(Math.round(dur*1000)+400);  // не слушать самого себя
   var l=parrotList();
@@ -749,7 +775,8 @@ function update(dt){
   // взгляд
   // видит лицо — смотрит на него (чуть живее: с небольшим «покачиванием»)
   if(face&&t-faceAt<1000&&!down&&t>dancing&&emo!=='asleep'){
-    gazeT.x=clamp(face.x*1.3,-1,1);gazeT.y=clamp(face.y*1.1,-.8,.8);
+    // камера видит широко: шаг в сторону сдвигает лицо в кадре мало, поэтому усиливаем
+    gazeT.x=clamp(face.x*2.6,-1,1);gazeT.y=clamp(face.y*2.2,-.9,.9);
     nextSaccade=t+rnd(700,1500);
   }
   if(!down&&t>nextSaccade&&t>dancing){
@@ -810,9 +837,9 @@ function spiral(cx,cy,s,rot){
 function setGlow(px){g.shadowBlur=0;}  // свечение теперь через drawHalo()
 
 function drawEye(cx,cy,s,isLeft,ew0,eh0,bf,t){
-  var persp=1+(isLeft?-1:1)*gaze.x*.08;
+  var persp=1+(isLeft?-1:1)*gaze.x*.14;
   var ew=ew0*s.w*persp, eh=Math.max(2,eh0*s.h*bf);
-  var gx=gaze.x*ew0*.32, gy=gaze.y*eh0*.22;
+  var gx=gaze.x*ew0*.45, gy=gaze.y*eh0*.3;
   var x=cx-ew/2+gx, y=cy-eh/2+s.dy*H+gy;
   var special=(EXPR[emo]||{}).special;
   g.fillStyle=COLOR;g.strokeStyle=COLOR;
