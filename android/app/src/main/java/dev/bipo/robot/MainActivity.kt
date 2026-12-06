@@ -206,6 +206,7 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.getBooleanExtra(MorningAlarm.EXTRA, false)) {
+            MorningAlarm.wakeScreen(this)
             setNight(false, -1)
             js("window.bipoNativeEvent&&bipoNativeEvent('morning','true')")
         }

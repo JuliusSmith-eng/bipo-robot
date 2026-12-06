@@ -19,6 +19,15 @@ object MorningAlarm {
         context, 0, Intent(context, MorningReceiver::class.java), PendingIntent.FLAG_UPDATE_CURRENT
     )
 
+    /** Light up the screen for a moment (the activity then keeps it on by itself). */
+    fun wakeScreen(context: Context) {
+        val pm = context.getSystemService(PowerManager::class.java)
+        @Suppress("DEPRECATION")
+        pm?.newWakeLock(
+            PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "bipo:morning"
+        )?.acquire(5000)
+    }
+
     /** [minutes] after midnight (7:30 = 450); -1 = no alarm. */
     fun set(context: Context, minutes: Int) {
         val am = context.getSystemService(AlarmManager::class.java) ?: return
@@ -36,12 +45,7 @@ object MorningAlarm {
 
 class MorningReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        // Light up the screen for a moment (the activity then keeps it on by itself).
-        val pm = context.getSystemService(PowerManager::class.java)
-        @Suppress("DEPRECATION")
-        pm?.newWakeLock(
-            PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "bipo:morning"
-        )?.acquire(5000)
+        MorningAlarm.wakeScreen(context)
         context.startActivity(
             Intent(context, MainActivity::class.java)
                 .putExtra(MorningAlarm.EXTRA, true)
