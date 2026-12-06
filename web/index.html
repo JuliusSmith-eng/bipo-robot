@@ -76,7 +76,7 @@
 var cv=document.getElementById('c'), g=cv.getContext('2d');
 var W=0,H=0,DPR=1;
 function resize(){
-  DPR=Math.min(window.devicePixelRatio||1,1.5);
+  DPR=Math.min(window.devicePixelRatio||1,1.25);   // выше — заметно грузит слабый телефон
   W=window.innerWidth;H=window.innerHeight;
   cv.width=Math.round(W*DPR);cv.height=Math.round(H*DPR);
   g.setTransform(DPR,0,0,DPR,0,0);
@@ -636,8 +636,12 @@ function draw(t){
 }
 
 var last=now(), running=false;
+// 30 кадров в секунду: для мягкой анимации глаз хватает, а процессор нагружается вдвое меньше.
+var FRAME_MS=1000/30-2;
 function frame(){
-  var t=now(), dt=Math.min(100,t-last);last=t;
+  var t=now();
+  if(t-last<FRAME_MS){requestAnimationFrame(frame);return;}
+  var dt=Math.min(100,t-last);last=t;
   update(dt);draw(t);
   requestAnimationFrame(frame);
 }

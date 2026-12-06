@@ -42,6 +42,11 @@ class Ears(private val context: Context, private val onEvent: (String, String) -
         grammar = json
     }
 
+    private fun emit(json: String) {
+        val text = JSONObject(json).optString("text")
+        if (text.isNotBlank()) onEvent("heard", text)
+    }
+
     fun stop() {
         running = false
     }
@@ -62,6 +67,14 @@ class Ears(private val context: Context, private val onEvent: (String, String) -
             }
             var recognizer: Recognizer? = null
             val buf = ShortArray(rate / 10) // 100 ms
+
+            // Speech recognition costs a whole CPU core, so it runs only while someone talks.
+            // Quiet room -> only loudness is measured. The last 0.3 s are kept, so the
+            // beginning of a word is not lost when the recognizer wakes up.
+            val preroll = ArrayDeque<ShortArray>()
+            var noiseFloor = 0.005
+            var active = false
+            var lastLoud = 0L
             rec.startRecording()
             onEvent("ears", "ready")
             try {
@@ -81,13 +94,33 @@ class Ears(private val context: Context, private val onEvent: (String, String) -
                         grammar = null
                     }
                     val r = recognizer ?: continue
+                    val now = System.currentTimeMillis()
 
                     // Do not listen to our own voice.
-                    if (System.currentTimeMillis() < muteUntil) { r.reset(); continue }
+                    if (now < muteUntil) { r.reset(); active = false; preroll.clear(); continue }
 
-                    if (r.acceptWaveForm(buf, n)) {
-                        val text = JSONObject(r.result).optString("text")
-                        if (text.isNotBlank()) onEvent("heard", text)
+                    val level = sqrt(sum / n)
+                    val loud = level > maxOf(0.008, noiseFloor * 3)
+                    if (!loud) noiseFloor = noiseFloor * 0.95 + level * 0.05   // learn the room noise
+                    if (loud) lastLoud = now
+
+                    if (!active) {
+                        preroll.addLast(buf.copyOf(n))
+                        if (preroll.size > 3) preroll.removeFirst()
+                        if (!loud) continue
+                        active = true                                            // someone speaks
+                        for (chunk in preroll) {
+                            if (r.acceptWaveForm(chunk, chunk.size)) emit(r.result)
+                        }
+                        preroll.clear()
+                        continue
+                    }
+
+                    if (r.acceptWaveForm(buf, n)) emit(r.result)
+                    if (now - lastLoud > 1200) {                                // quiet again
+                        emit(r.finalResult)
+                        r.reset()
+                        active = false
                     }
                 }
             } catch (e: Exception) {
