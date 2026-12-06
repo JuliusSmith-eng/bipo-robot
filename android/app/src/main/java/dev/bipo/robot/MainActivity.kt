@@ -73,6 +73,11 @@ class MainActivity : Activity() {
         if (intent.hasCategory(Intent.CATEGORY_LAUNCHER)) prefs.edit().putBoolean("exited", false).apply()
         if (prefs.getBoolean("exited", false)) { openOtherHome(); finish(); return }
 
+        // Only one Bipo at a time (as the home screen and from the app icon Android may
+        // start two copies; two copies would fight for the microphone).
+        live.toList().forEach { it.finish() }
+        live.add(this)
+
         // Screen never sleeps and shows Bipo even above the lock screen.
         @Suppress("DEPRECATION")
         window.addFlags(
@@ -188,7 +193,7 @@ class MainActivity : Activity() {
         prefs.edit().putBoolean("exited", true).apply()
         MorningAlarm.set(this, -1)
         openOtherHome()
-        finish()
+        live.toList().forEach { it.finish() }
     }
 
     /** Start the phone's normal home screen (not Bipo). */
@@ -344,6 +349,7 @@ class MainActivity : Activity() {
     override fun onBackPressed() {}
 
     override fun onDestroy() {
+        live.remove(this)
         if (::web.isInitialized) {
             ears.stop()
             eyes.stop()
@@ -355,6 +361,9 @@ class MainActivity : Activity() {
     }
 
 }
+
+/** Running Bipo screens (normally exactly one). */
+private val live = mutableSetOf<MainActivity>()
 
 /** App version for the settings menu (kept here to avoid enabling BuildConfig). */
 object BuildConfigVersion {
