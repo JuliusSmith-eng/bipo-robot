@@ -12,6 +12,10 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+        // Phones only (ARM). x86/mips libraries would add ~20 MB for nothing.
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     // One signing key for every build, so new APKs install over old ones without
@@ -42,11 +46,6 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    // Vosk model files are already compressed; storing them as-is makes the first unpack faster.
-    androidResources {
-        noCompress += listOf("fst", "mdl", "int", "conf", "mat", "dubm", "ie", "stats")
     }
 
     lint {
