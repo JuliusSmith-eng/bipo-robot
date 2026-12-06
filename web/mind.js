@@ -113,7 +113,8 @@ window.BipoMind = (function () {
     clock:      [1,   1,    1,  1,    0.5],
     dance:      [0.2, 1,    0,  1.5,  0],
     sleepy:     [0.3, 0.2,  1,  0.5,  4],
-    sigh:       [0.2, 0,    1.5, 3,   1]
+    sigh:       [0.2, 0,    1.5, 3,   1],
+    parrot:     [0.8, 1.5,  0.3, 2,   0.2]   // сказать выученное слово (если есть)
   };
   var MOODS = ["calm", "happy", "sad", "bored", "tired"];
   function pickIdle() {

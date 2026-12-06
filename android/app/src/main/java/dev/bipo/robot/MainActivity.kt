@@ -44,6 +44,17 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Front camera face tracking. [eyesWanted] = the page asked for it (Bipo is awake). */
+    private val eyes by lazy {
+        Eyes(this) { type, value ->
+            js("window.bipoNativeEvent&&bipoNativeEvent(" + JSONObject.quote(type) + "," + JSONObject.quote(value) + ")")
+        }
+    }
+    private var eyesWanted = false
+
+    private fun hasCamera() =
+        checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
     /** Light, proximity and charger. */
     private val senses by lazy {
         Senses(this) { type, value ->
@@ -91,7 +102,9 @@ class MainActivity : Activity() {
 
         web.loadUrl("file:///android_asset/web/index.html")
 
-        if (!hasMic()) requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+        val need = listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+            .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (need.isNotEmpty()) requestPermissions(need.toTypedArray(), 1)
         startTts()
     }
 
@@ -104,6 +117,7 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, res: IntArray) {
         // Tell the page, it will start listening.
         js("window.bipoNativeEvent&&bipoNativeEvent('mic'," + hasMic() + ")")
+        if (eyesWanted && hasCamera()) eyes.start()
     }
 
     // ---------- Text-to-speech ----------
@@ -164,6 +178,46 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun senses() = startSenses()
 
+        /** Turn face tracking on (awake) or off (asleep: saves battery). */
+        @JavascriptInterface
+        fun eyes(on: Boolean) = runOnUiThread {
+            eyesWanted = on
+            if (on && hasCamera()) eyes.start() else eyes.stop()
+        }
+
+        // ---- Parrot ----
+        /** Record the next word (result comes as the "clip" event). */
+        @JavascriptInterface
+        fun parrotRecord(): Boolean {
+            if (!hasMic()) return false
+            ears.recordClip()
+            return true
+        }
+
+        /** A saved word as base64 of raw 16 kHz 16-bit PCM, or "" if it is gone. */
+        @JavascriptInterface
+        fun clipData(id: String): String {
+            if (!id.matches(Regex("[0-9]{1,20}"))) return ""
+            val f = java.io.File(ears.clipDir, "$id.pcm")
+            return if (f.exists()) android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP) else ""
+        }
+
+        @JavascriptInterface
+        fun deleteClip(id: String) {
+            if (id.matches(Regex("[0-9]{1,20}"))) java.io.File(ears.clipDir, "$id.pcm").delete()
+        }
+
+        @JavascriptInterface
+        fun clearClips() {
+            ears.clipDir.listFiles()?.forEach { it.delete() }
+        }
+
+        /** Ears ignore sound for [ms] (Bipo plays something itself). */
+        @JavascriptInterface
+        fun muteEars(ms: Int) {
+            ears.muteUntil = maxOf(ears.muteUntil, System.currentTimeMillis() + ms)
+        }
+
         @JavascriptInterface
         fun setVoice(newPitch: Float, newRate: Float) {
             pitch = newPitch.coerceIn(0.5f, 2.5f)
@@ -199,6 +253,12 @@ class MainActivity : Activity() {
 
     // ---------- Full screen ----------
 
+    /** Phone turned upside down: the camera picture turned too, restart face tracking. */
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (eyesWanted && hasCamera()) { eyes.stop(); eyes.start() }
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
@@ -216,10 +276,12 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         web.onResume()
+        if (eyesWanted && hasCamera()) eyes.start()
         js("window.bipoNativeEvent&&bipoNativeEvent('resume',true)")
     }
 
     override fun onPause() {
+        eyes.stop()                 // other apps (or Android settings) may need the camera
         web.onPause()
         super.onPause()
     }
@@ -230,6 +292,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         ears.stop()
+        eyes.stop()
         senses.stop()
         tts?.shutdown()
         web.destroy()

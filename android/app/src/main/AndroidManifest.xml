@@ -7,6 +7,9 @@
     <!-- Start Bipo after the phone is switched on -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Front camera: only to find where your face is (nothing is shown or saved) -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.front" android:required="false" />
 
     <!-- Let Bipo find the Android text-to-speech engine (needed on newer Android) -->
     <queries>

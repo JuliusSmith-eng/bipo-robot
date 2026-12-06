@@ -7,7 +7,8 @@
    commands — фразы и реакция на них:
      emotion  — эмоция на лице (neutral, happy, sad, angry, surprised, sleepy, asleep, curious, love, dizzy)
      say      — что сказать (одно слово выбирается случайно); пусто — только писк
-     special  — особое поведение: sleep, wake, dance, clock, quiet, look, owner
+     special  — особое поведение: sleep, wake, dance, clock, quiet, look, owner,
+                parrot (выучить слово), babble (сказать выученное)
      mind     — как это влияет на настроение (mind.js): praise, scold, play, greet; по умолчанию talk
 */
 window.BIPO_COMMANDS = {
@@ -27,6 +28,8 @@ window.BIPO_COMMANDS = {
     { phrases: ["как дела", "как ты"], emotion: "happy", say: ["хорошо!", "супер!"] },
     { phrases: ["как тебя зовут", "кто ты", "ты кто"], emotion: "happy", say: ["Бипо!", "я Бипо!"] },
     { phrases: ["я тебя люблю", "люблю тебя", "ты милый"], emotion: "love", mind: "praise", say: ["мур", "люблю!"] },
+    { phrases: ["повторяй", "повтори", "запомни", "послушай", "запомни слово"], special: "parrot" },
+    { phrases: ["скажи что-нибудь", "поговори", "скажи слово", "что ты знаешь"], special: "babble" },
     { phrases: ["как меня зовут", "кто я", "ты меня знаешь"], special: "owner" },
     { phrases: ["который час", "сколько времени", "время"], special: "clock" },
     { phrases: ["спасибо"], emotion: "happy", say: ["пожалуйста!"] },
