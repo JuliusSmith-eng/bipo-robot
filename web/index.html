@@ -69,6 +69,7 @@
   </div>
 </div>
 
+<script src="commands.js"></script>
 <script>
 (function(){
 "use strict";
@@ -169,8 +170,9 @@ var voicePitch=parseFloat(store('bipoPitch')||'1.7')||1.7;
 var speaking=false, lastSay=0, pendingSay=null;
 function applyVoice(){if(NATIVE)NATIVE.setVoice(voicePitch,1.05);}
 applyVoice();
+var quietUntil=0;
 function say(text){
-  if(muted||!text)return;
+  if(muted||!text||now()<quietUntil)return;
   lastSay=now();
   soundUntil=Math.max(soundUntil,now()+1500);
   if(NATIVE){
@@ -197,8 +199,11 @@ function maybeSay(n,chance){
 // События от Android-части
 window.bipoNativeEvent=function(type,val){
   if(type==='speak'){speaking=(val==='start');if(speaking)soundUntil=now()+60000;else soundUntil=now()+400;}
-  else if(type==='tts'||type==='mic'){voiceStatus();if(type==='tts'&&val==='ok'&&pendingSay){var p=pendingSay;pendingSay=null;lastSay=0;say(p);}if(type==='mic'&&val&&!micOk&&ac)startMic();}
+  else if(type==='tts'||type==='mic'){voiceStatus();if(type==='tts'&&val==='ok'&&pendingSay){var p=pendingSay;pendingSay=null;lastSay=0;say(p);}if(type==='mic'&&val)startEars();}
   else if(type==='resume'){if(ac&&ac.resume)ac.resume();}
+  else if(type==='level'){nativeLevel=parseFloat(val)||0;}
+  else if(type==='ears'){earsState=val;if(val==='ready'){micOk=true;setStatus('Уши: слушаю');}else setStatus('Уши: '+val);}
+  else if(type==='heard'){heard(val);}
 };
 function voiceStatus(){
   var el=document.getElementById('voice');if(!el)return;
@@ -344,7 +349,9 @@ function startMic(){
     src.connect(an);micOk=true;setStatus('Микрофон: слушаю');
   }).catch(function(){setStatus('Микрофон не разрешён (нужен https или локальный файл)');});
 }
+var nativeLevel=0;
 function micLevel(){
+  if(NATIVE)return nativeLevel;                 // в приложении громкость приходит из Android (Ears)
   if(!an||!an.getFloatTimeDomainData)return 0;
   an.getFloatTimeDomainData(buf);
   var s=0;for(var i=0;i<buf.length;i++)s+=buf[i]*buf[i];
@@ -368,6 +375,84 @@ function micUpdate(dt){
     talkMs=0;micCool=t+4000;touchLife();setEmo('curious',2200);
     gazeT.x=(Math.random()-.5)*.6;gazeT.y=-.2;
   }
+}
+
+/* ---------- Уши: голосовые команды (Vosk в Android-части) ----------
+   Бипо слушает только фразы из commands.js. Команда срабатывает, если перед ней
+   прозвучало имя («бип, танцуй») или если с Бипо говорили в последние 10 секунд. */
+var CMD=window.BIPO_COMMANDS||{name:[],commands:[]};
+var earsState='off', attentionUntil=0, dancing=0;
+function startEars(){
+  if(!NATIVE||!NATIVE.listen)return;
+  var list=[], i, j, k;
+  for(i=0;i<CMD.name.length;i++)list.push(CMD.name[i]);
+  for(i=0;i<CMD.commands.length;i++)for(j=0;j<CMD.commands[i].phrases.length;j++){
+    var p=CMD.commands[i].phrases[j];list.push(p);
+    for(k=0;k<CMD.name.length;k++)list.push(CMD.name[k]+' '+p);   // «бип привет»
+  }
+  list.push('[unk]');                                               // всё остальное — «не понял»
+  if(!NATIVE.listen(JSON.stringify(list)))setStatus('Уши: нет разрешения на микрофон');
+}
+function findCommand(text){
+  for(var i=0;i<CMD.commands.length;i++)
+    if(CMD.commands[i].phrases.indexOf(text)>=0)return CMD.commands[i];
+  return null;
+}
+function heard(text){
+  text=String(text||'').replace(/\[unk\]/g,'').replace(/\s+/g,' ').trim();
+  if(!text)return;
+  var withName=false, i;
+  for(i=0;i<CMD.name.length;i++){
+    var n=CMD.name[i];
+    if(text===n||text.indexOf(n+' ')===0){withName=true;text=text.slice(n.length).trim();break;}
+  }
+  var t=now();
+  showHeard((withName?'[имя] ':'')+text);
+  if(!withName&&t>attentionUntil)return;                 // не к нам обращаются
+  touchLife();attentionUntil=t+10000;
+  if(!text){                                             // просто позвали по имени
+    if(emo==='asleep'||emo==='sleepy')wake();
+    else{setEmo('curious',2500,true);gazeT.x=0;gazeT.y=0;if(Math.random()<.6){lastSay=0;say('а?');}}
+    return;
+  }
+  var c=findCommand(text);
+  if(!c)return;
+  if((emo==='asleep')&&c.special!=='wake'&&!withName)return; // спящего будит только имя или «проснись»
+  doCommand(c);
+}
+function doCommand(c){
+  var sp=c.special;
+  if(sp==='quiet'){quietUntil=now()+10*60000;setEmo(c.emotion||'sad',2000,false);return;}
+  if(sp==='wake'){if(emo==='asleep'||emo==='sleepy')wake();quietUntil=0;}
+  if(sp==='sleep'){setEmo('sleepy',2500,true,'asleep');}
+  else if(sp==='dance'){dance();}
+  else if(sp==='clock'){
+    showClock(6000);var d=new Date();lastSay=0;say(d.getHours()+':'+('0'+d.getMinutes()).slice(-2));return;
+  }
+  else if(sp==='look'){gazeT.x=0;gazeT.y=0;nextSaccade=now()+4000;setEmo(c.emotion||'surprised',900,true,'happy');}
+  else if(c.emotion){setEmo(c.emotion,2600,true);}
+  if(c.say&&c.say.length){lastSay=0;say(c.say[Math.floor(Math.random()*c.say.length)]);}
+}
+// Танец: глаза качаются в такт, весёлые писки, сердечки в конце.
+function dance(){
+  var steps=8, i;
+  dancing=now()+steps*380;
+  setEmo('happy',steps*380+300,false,'love');
+  for(i=0;i<steps;i++)(function(i){
+    setTimeout(function(){
+      gazeT.x=(i%2?.8:-.8);gazeT.y=(i%4<2?-.3:.2);nextSaccade=now()+600;
+      tone(i%2?660:880,i%2?990:1320,.12,'square',.06);
+      if(i%4===3)blinkNow();
+    },i*380);
+  })(i);
+}
+var heardEl=null, heardTimer=null;
+function showHeard(t){
+  if(!heardEl){heardEl=document.createElement('div');
+    heardEl.style.cssText='position:fixed;left:0;right:0;bottom:6px;text-align:center;color:'+COLOR+';opacity:.45;font-size:13px;pointer-events:none;z-index:2';
+    document.body.appendChild(heardEl);}
+  heardEl.textContent='слышу: '+t;heardEl.style.display=(store('bipoShowHeard')==='0')?'none':'block';
+  clearTimeout(heardTimer);heardTimer=setTimeout(function(){heardEl.style.display='none';},2500);
 }
 
 /* ---------- Логика ---------- */
@@ -396,7 +481,7 @@ function update(dt){
   }
 
   // взгляд
-  if(!down&&t>nextSaccade){
+  if(!down&&t>nextSaccade&&t>dancing){
     nextSaccade=t+rnd(900,3500);
     if(Math.random()<.45){gazeT.x=0;gazeT.y=0;}
     else{gazeT.x=rnd(-.9,.9);gazeT.y=rnd(-.5,.5);}
@@ -589,7 +674,8 @@ function startRobot(){
       DeviceMotionEvent.requestPermission().catch(function(){});
     }
   }catch(e){}
-  if(document.getElementById('useMic').checked)startMic();
+  if(NATIVE)startEars();
+  else if(document.getElementById('useMic').checked)startMic();
   document.getElementById('start').style.display='none';
   touchLife();
   setEmo('asleep',700,false,'surprised');

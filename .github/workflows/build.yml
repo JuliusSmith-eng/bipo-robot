@@ -17,6 +17,31 @@ jobs:
           python3 -c "import re,sys; s=open('web/index.html',encoding='utf-8').read(); open('face.js','w').write(re.search(r'<script>(.*)</script>',s,re.S).group(1))"
           node --check face.js
 
+      # Russian speech model for Vosk (~46 MB), cached between builds, put into APK assets.
+      - name: Cache speech model
+        uses: actions/cache@v4
+        with:
+          path: ~/vosk-model
+          key: vosk-model-small-ru-0.22
+
+      - name: Add speech model to assets
+        run: |
+          if [ ! -d ~/vosk-model/vosk-model-small-ru-0.22 ]; then
+            mkdir -p ~/vosk-model
+            curl -fsSL -o /tmp/model.zip https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip
+            unzip -q /tmp/model.zip -d ~/vosk-model
+          fi
+          mkdir -p android/app/src/main/assets
+          cp -r ~/vosk-model/vosk-model-small-ru-0.22 android/app/src/main/assets/model-ru
+          # Vosk copies the model out of the APK only when this id changes.
+          echo "small-ru-0.22" > android/app/src/main/assets/model-ru/uuid
+
+      # Every phrase in web/commands.js must use words the model knows.
+      - name: Check command words
+        run: |
+          node --check web/commands.js
+          python3 scripts/check_words.py android/app/src/main/assets/model-ru web/commands.js
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

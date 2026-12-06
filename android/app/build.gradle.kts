@@ -44,10 +44,21 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // Vosk model files are already compressed; storing them as-is makes the first unpack faster.
+    androidResources {
+        noCompress += listOf("fst", "mdl", "int", "conf", "mat", "dubm", "ie", "stats")
+    }
+
     lint {
         // Lint must not block the build of a hobby robot; warnings still go to the report.
         abortOnError = false
     }
+}
+
+dependencies {
+    // Offline speech recognition. minSdk 21, includes native libraries for arm and x86.
+    implementation("com.alphacephei:vosk-android:0.3.75")
+    implementation("net.java.dev.jna:jna:5.18.1@aar")
 }
 
 // The face lives in /web (so it can be opened in a desktop browser too).

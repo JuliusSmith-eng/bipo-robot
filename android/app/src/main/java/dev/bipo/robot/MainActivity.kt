@@ -37,6 +37,13 @@ class MainActivity : Activity() {
     private var pitch = 1.7f             // higher = smaller, cuter robot
     private var rate = 1.05f
 
+    /** Microphone: speech commands + loudness. Events go straight to the page. */
+    private val ears by lazy {
+        Ears(this) { type, value ->
+            js("window.bipoNativeEvent&&bipoNativeEvent(" + JSONObject.quote(type) + "," + JSONObject.quote(value) + ")")
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -101,10 +108,17 @@ class MainActivity : Activity() {
                 ttsStatus = if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED)
                     "no-russian" else "ok"
                 t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(id: String) = js("window.bipoNativeEvent&&bipoNativeEvent('speak','start')")
-                    override fun onDone(id: String) = js("window.bipoNativeEvent&&bipoNativeEvent('speak','done')")
+                    // While Bipo speaks, its ears ignore the sound (+0.4 s echo).
+                    override fun onStart(id: String) {
+                        ears.muteUntil = Long.MAX_VALUE
+                        js("window.bipoNativeEvent&&bipoNativeEvent('speak','start')")
+                    }
+                    override fun onDone(id: String) {
+                        ears.muteUntil = System.currentTimeMillis() + 400
+                        js("window.bipoNativeEvent&&bipoNativeEvent('speak','done')")
+                    }
                     @Deprecated("old API, still required")
-                    override fun onError(id: String) = js("window.bipoNativeEvent&&bipoNativeEvent('speak','done')")
+                    override fun onError(id: String) = onDone(id)
                 })
             }
             js("window.bipoNativeEvent&&bipoNativeEvent('tts','$ttsStatus')")
@@ -123,6 +137,18 @@ class MainActivity : Activity() {
             t.setPitch(pitch)
             t.setSpeechRate(rate)
             t.speak(text, TextToSpeech.QUEUE_FLUSH, null, "bipo")
+        }
+
+        /**
+         * Start listening. [grammarJson] is a JSON array of phrases Bipo understands,
+         * for example ["привет","спать","[unk]"]. Can be called again with a new list.
+         */
+        @JavascriptInterface
+        fun listen(grammarJson: String): Boolean {
+            if (!hasMic()) return false
+            ears.setGrammar(grammarJson)
+            ears.start()
+            return true
         }
 
         @JavascriptInterface
@@ -190,6 +216,7 @@ class MainActivity : Activity() {
     override fun onBackPressed() {}
 
     override fun onDestroy() {
+        ears.stop()
         tts?.shutdown()
         web.destroy()
         super.onDestroy()

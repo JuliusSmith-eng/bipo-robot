@@ -14,3 +14,4 @@ face.js
 
 # Phone backups made by scripts/debloat.sh
 backup-packages-*.txt
+android/app/src/main/assets/model-ru/
