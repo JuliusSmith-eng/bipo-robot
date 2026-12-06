@@ -48,6 +48,11 @@ class MainActivity : Activity() {
                 WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
         )
 
+        // Debug builds: the page can be inspected from a PC (chrome://inspect).
+        if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            WebView.setWebContentsDebuggingEnabled(true)
+        }
+
         web = WebView(this)
         setContentView(web)
         web.settings.javaScriptEnabled = true

@@ -166,14 +166,19 @@ var NATIVE=window.BipoNative||null;
 var ROBOT_NAME='Бипо';
 var PITCHES=[1.4,1.7,2.0,2.3];
 var voicePitch=parseFloat(store('bipoPitch')||'1.7')||1.7;
-var speaking=false, lastSay=0;
+var speaking=false, lastSay=0, pendingSay=null;
 function applyVoice(){if(NATIVE)NATIVE.setVoice(voicePitch,1.05);}
 applyVoice();
 function say(text){
   if(muted||!text)return;
   lastSay=now();
   soundUntil=Math.max(soundUntil,now()+1500);
-  if(NATIVE){NATIVE.say(text);return;}
+  if(NATIVE){
+    // Синтез речи Android просыпается не сразу: запомним фразу и скажем, когда будет готов.
+    var st={};try{st=JSON.parse(NATIVE.info());}catch(e){}
+    if(st.tts==='starting'){pendingSay=text;return;}
+    NATIVE.say(text);return;
+  }
   if(window.speechSynthesis&&window.SpeechSynthesisUtterance){
     var u=new SpeechSynthesisUtterance(text);
     u.lang='ru-RU';u.pitch=Math.min(2,voicePitch);u.rate=1.05;
@@ -192,7 +197,7 @@ function maybeSay(n,chance){
 // События от Android-части
 window.bipoNativeEvent=function(type,val){
   if(type==='speak'){speaking=(val==='start');if(speaking)soundUntil=now()+60000;else soundUntil=now()+400;}
-  else if(type==='tts'||type==='mic'){voiceStatus();if(type==='mic'&&val&&!micOk&&ac)startMic();}
+  else if(type==='tts'||type==='mic'){voiceStatus();if(type==='tts'&&val==='ok'&&pendingSay){var p=pendingSay;pendingSay=null;lastSay=0;say(p);}if(type==='mic'&&val&&!micOk&&ac)startMic();}
   else if(type==='resume'){if(ac&&ac.resume)ac.resume();}
 };
 function voiceStatus(){
