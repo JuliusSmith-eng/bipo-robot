@@ -49,15 +49,21 @@ class Ears(private val context: Context, private val onEvent: (String, String) -
     /** Understand the next phrase somebody says (waits up to ~6 s, listens up to ~4 s). */
     fun recordClip() { clipRequest = true }
 
+    @Volatile private var wanted = false               // stop() while the model loads -> don't start
+    private var loading = false
+
     fun start() {
+        wanted = true
         if (running) return
         if (model != null) { startLoop(); return }        // after stop(): model is already loaded
+        if (loading) return
+        loading = true
         onEvent("ears", "loading")
         // The model is inside the APK (assets/model-ru). Vosk needs real files,
         // so on the first start it is copied to the app folder (takes ~10 seconds, once).
         StorageService.unpack(context, "model-ru", "model",
-            { m: Model -> model = m; startLoop() },
-            { e: java.io.IOException -> onEvent("ears", "error " + e.message) })
+            { m: Model -> model = m; loading = false; if (wanted) startLoop() },
+            { e: java.io.IOException -> loading = false; onEvent("ears", "error " + e.message) })
     }
 
     private var lastGrammar: String? = null
@@ -108,6 +114,7 @@ class Ears(private val context: Context, private val onEvent: (String, String) -
 
     /** Release the microphone (night mode, exit). start() turns it back on. */
     fun stop() {
+        wanted = false
         running = false
         generation++
         clip = null
