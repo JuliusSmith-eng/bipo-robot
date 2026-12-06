@@ -1,0 +1,16 @@
+# Build output
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/web/
+android/local.properties
+*.apk
+face.js
+
+# Secrets: never commit
+*.jks
+*.keystore
+.env
+
+# Phone backups made by scripts/debloat.sh
+backup-packages-*.txt

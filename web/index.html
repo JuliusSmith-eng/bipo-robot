@@ -1,0 +1,615 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#000000">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Бипо</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden;touch-action:none;
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;
+    font-family:system-ui,-apple-system,Roboto,sans-serif}
+  canvas{display:block;position:fixed;top:0;left:0;width:100%;height:100%}
+  .full{position:fixed;top:0;left:0;right:0;bottom:0}
+  #start{display:flex;flex-direction:column;align-items:center;justify-content:center;
+    background:#000;color:#9ff;text-align:center;padding:20px;box-sizing:border-box;z-index:5}
+  #start h1{margin:0 0 6px;font-size:28px;color:#22e6ff;letter-spacing:2px}
+  #start p{margin:4px 0;opacity:.75;font-size:14px;max-width:420px}
+  #start label{margin-top:10px;font-size:15px}
+  .big{margin-top:18px;background:#22e6ff;color:#000;border:0;border-radius:30px;
+    padding:14px 34px;font-size:18px;font-weight:700}
+  #gear{position:fixed;top:8px;right:10px;z-index:3;background:none;border:0;color:#22e6ff;
+    opacity:.22;font-size:26px;padding:6px}
+  #menu{display:none;position:fixed;top:0;left:0;right:0;bottom:0;z-index:4;
+    background:rgba(0,0,0,.88);overflow:auto;padding:20px;box-sizing:border-box}
+  #menu h2{color:#22e6ff;margin:0 0 12px;font-size:18px}
+  .grid{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:18px}
+  .grid button{background:#062a30;color:#bff;border:1px solid #22e6ff;border-radius:12px;
+    padding:10px 14px;font-size:15px}
+  #help{color:#9cc;font-size:13px;line-height:1.5}
+  .native{display:none}
+  .in-app .native{display:inline-block}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="start" class="full">
+  <h1>БИПО</h1>
+  <p>Робот-компаньон из старого телефона: эмоции, звуки и реакции.</p>
+  <p>Тапни — обрадуется. Держи палец — замурлычет. Встряхни — закружится голова. Громкий звук — испугается. Долго не трогать — уснёт.</p>
+  <label><input type="checkbox" id="useMic" checked> Слушать микрофон</label>
+  <button class="big" id="go">Разбудить робота</button>
+</div>
+
+<button id="gear" aria-label="Меню">⚙</button>
+<div id="menu">
+  <h2>Эмоции</h2>
+  <div class="grid" id="emoBtns"></div>
+  <h2>Настройки</h2>
+  <div class="grid">
+    <button id="bClock">Показать часы</button>
+    <button id="bSound">Звук: вкл</button>
+    <button id="bGlow">Свечение: вкл</button>
+    <button id="bColor">Цвет глаз</button>
+    <button id="bFull">На весь экран</button>
+    <button id="bShake">Чувствительность тряски</button>
+    <button id="bSay">Скажи имя</button>
+    <button id="bPitch">Тон голоса</button>
+    <button id="bAndroid" class="native">Настройки Android</button>
+    <button id="bHome" class="native">Выбрать главный экран</button>
+    <button id="bClose">Закрыть</button>
+  </div>
+  <div id="help">
+    Тап — радость · 6 быстрых тапов — злость · удержание — любовь ·
+    погладить пальцем — любовь · свайп вверх — часы · встряхнуть — головокружение ·
+    громкий звук — испуг · разговор рядом — любопытство · 90 сек без внимания — сон.
+    <br><span id="status"></span><br><span id="voice"></span><br><span id="sensor"></span>
+  </div>
+</div>
+
+<script>
+(function(){
+"use strict";
+var cv=document.getElementById('c'), g=cv.getContext('2d');
+var W=0,H=0,DPR=1;
+function resize(){
+  DPR=Math.min(window.devicePixelRatio||1,1.5);
+  W=window.innerWidth;H=window.innerHeight;
+  cv.width=Math.round(W*DPR);cv.height=Math.round(H*DPR);
+  g.setTransform(DPR,0,0,DPR,0,0);
+}
+window.addEventListener('resize',resize);resize();
+
+function store(k,v){try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v);}catch(e){return null;}}
+var COLORS=['#22e6ff','#3dff8a','#ff4fd8','#ffd23d','#ffffff'];
+var colorIdx=parseInt(store('emoColor')||'0',10)||0;
+var COLOR=COLORS[colorIdx%COLORS.length];
+var muted=store('emoMuted')==='1';
+var glow=store('emoGlow')!=='0';
+
+/* ---------- Выражения ---------- */
+// w,h — масштаб глаза; tI/tO — веко у внутреннего/внешнего края (0..1);
+// b — «щёчка» снизу (улыбка); r — скругление; dy — сдвиг вниз (доля высоты экрана)
+var BASE={w:1,h:1,tI:0,tO:0,b:0,r:.28,dy:0};
+var EXPR={
+  neutral:{},
+  happy:{w:1.05,h:.95,b:.42,r:.35,dy:-.03},
+  sad:{h:.85,tI:.06,tO:.5,dy:.06},
+  angry:{h:.85,tI:.58,tO:.04,r:.2,dy:.02},
+  surprised:{w:1.12,h:1.2,r:.5,dy:-.04},
+  sleepy:{w:1.02,h:.9,tI:.55,tO:.5,b:.1,r:.3,dy:.05},
+  asleep:{w:1.05,h:.07,r:.5,dy:.12},
+  curious:{L:{w:1.05,h:1.12,dy:-.02},R:{h:.72,tO:.28,tI:.1}},
+  love:{special:'heart'},
+  dizzy:{special:'spiral'}
+};
+var NAMES={neutral:'Спокойствие',happy:'Радость',sad:'Грусть',angry:'Злость',surprised:'Удивление',
+  sleepy:'Сонный',asleep:'Сон',curious:'Любопытство',love:'Любовь',dizzy:'Головокружение'};
+
+function target(name,side){
+  var e=EXPR[name]||{}, o={}, k;
+  for(k in BASE)o[k]=BASE[k];
+  for(k in e)if(k!=='L'&&k!=='R'&&k!=='special')o[k]=e[k];
+  var s=e[side];if(s)for(k in s)o[k]=s[k];
+  return o;
+}
+function clone(o){var r={};for(var k in o)r[k]=o[k];return r;}
+var eyeL=clone(BASE), eyeR=clone(BASE);
+
+/* ---------- Звук (синтез, без файлов) ---------- */
+var ac=null, master=null, soundUntil=0;
+function initAudio(){
+  if(ac)return;
+  var AC=window.AudioContext||window.webkitAudioContext;
+  if(!AC)return;
+  ac=new AC();
+  var lp=ac.createBiquadFilter();lp.type='lowpass';lp.frequency.value=3800;
+  master=ac.createGain();master.gain.value=.9;
+  master.connect(lp);lp.connect(ac.destination);
+}
+function tone(f1,f2,d,type,v,delay){
+  if(!ac||muted)return;
+  type=type||'square';v=v||.07;delay=delay||0;
+  var t0=ac.currentTime+delay+.01;
+  var o=ac.createOscillator(), gn=ac.createGain();
+  o.type=type;
+  o.frequency.setValueAtTime(f1,t0);
+  o.frequency.exponentialRampToValueAtTime(Math.max(20,f2),t0+d);
+  gn.gain.setValueAtTime(.0001,t0);
+  gn.gain.exponentialRampToValueAtTime(v,t0+.012);
+  gn.gain.exponentialRampToValueAtTime(.0001,t0+d);
+  o.connect(gn);gn.connect(master);
+  o.start(t0);o.stop(t0+d+.03);
+  soundUntil=Math.max(soundUntil,performance.now()+(delay+d)*1000+250);
+}
+var SOUNDS={
+  blip:function(){tone(900,1500,.07,'square',.06);},
+  happy:function(){tone(700,1200,.08);tone(900,1500,.08,'square',.07,.1);tone(1100,2000,.13,'square',.07,.2);},
+  sad:function(){tone(620,330,.45,'triangle',.12);tone(440,240,.6,'triangle',.1,.45);},
+  angry:function(){tone(190,140,.22,'sawtooth',.09);tone(200,130,.3,'sawtooth',.09,.26);},
+  surprised:function(){tone(380,1900,.18,'square',.08);},
+  sleepy:function(){tone(520,380,.35,'sine',.12);tone(400,180,.7,'sine',.1,.33);},
+  curious:function(){tone(500,900,.11,'square',.06);tone(850,650,.13,'square',.06,.15);},
+  love:function(){for(var i=0;i<3;i++){tone(780,1050,.14,'sine',.12,i*.17);}tone(1050,1400,.25,'sine',.1,.52);},
+  dizzy:function(){for(var i=0;i<6;i++){tone(i%2?500:900,i%2?900:500,.12,'triangle',.08,i*.12);}},
+  snore:function(){tone(110,85,.9,'sine',.05);},
+  neutral:function(){},asleep:function(){}
+};
+function play(n){if(SOUNDS[n])SOUNDS[n]();}
+
+/* ---------- Голос ----------
+   В приложении говорит синтез речи Android (BipoNative.say).
+   В браузере на ПК — Web Speech API, чтобы можно было отлаживать без телефона. */
+var NATIVE=window.BipoNative||null;
+var ROBOT_NAME='Бипо';
+var PITCHES=[1.4,1.7,2.0,2.3];
+var voicePitch=parseFloat(store('bipoPitch')||'1.7')||1.7;
+var speaking=false, lastSay=0;
+function applyVoice(){if(NATIVE)NATIVE.setVoice(voicePitch,1.05);}
+applyVoice();
+function say(text){
+  if(muted||!text)return;
+  lastSay=now();
+  soundUntil=Math.max(soundUntil,now()+1500);
+  if(NATIVE){NATIVE.say(text);return;}
+  if(window.speechSynthesis&&window.SpeechSynthesisUtterance){
+    var u=new SpeechSynthesisUtterance(text);
+    u.lang='ru-RU';u.pitch=Math.min(2,voicePitch);u.rate=1.05;
+    u.onstart=function(){speaking=true;};u.onend=function(){speaking=false;};
+    speechSynthesis.cancel();speechSynthesis.speak(u);
+  }
+}
+// Короткие слова к эмоциям. Говорит не всегда и не чаще раза в 6 секунд.
+var WORDS={happy:['ура','хи-хи','Бипо!'],sad:['ох...'],angry:['нет!','хватит!'],surprised:['ой!','ого!'],
+  curious:['а?','что там?'],love:['мур...','люблю!'],dizzy:['ой-ой-ой'],sleepy:['спать...']};
+function maybeSay(n,chance){
+  var w=WORDS[n];if(!w)return;
+  if(now()-lastSay<6000||Math.random()>(chance==null?.35:chance))return;
+  say(w[Math.floor(Math.random()*w.length)]);
+}
+// События от Android-части
+window.bipoNativeEvent=function(type,val){
+  if(type==='speak'){speaking=(val==='start');if(speaking)soundUntil=now()+60000;else soundUntil=now()+400;}
+  else if(type==='tts'||type==='mic'){voiceStatus();if(type==='mic'&&val&&!micOk&&ac)startMic();}
+  else if(type==='resume'){if(ac&&ac.resume)ac.resume();}
+};
+function voiceStatus(){
+  var el=document.getElementById('voice');if(!el)return;
+  if(!NATIVE){el.textContent='Голос: браузерный (отладка на ПК)';return;}
+  var i={};try{i=JSON.parse(NATIVE.info());}catch(e){}
+  var m={ok:'работает',starting:'запускается...','no-russian':'нет русского голоса: Настройки Android → Язык и ввод → Синтез речи → установить русский',error:'синтез речи недоступен'};
+  el.textContent='Голос: '+(m[i.tts]||i.tts)+' ('+(i.engine||'?')+'), тон '+voicePitch+'. Версия '+(i.version||'');
+}
+
+/* ---------- Движок эмоций ---------- */
+function now(){return performance.now();}
+var emo='neutral', emoUntil=0, emoNext=null, lastInteract=now();
+var SLEEP_AFTER=90000;
+function setEmo(n,dur,snd,next){
+  if(n!==emo)blinkNow();
+  emo=n;emoUntil=dur?now()+dur:0;emoNext=next||null;
+  if(snd!==false){play(n);maybeSay(n);}
+}
+function touchLife(){lastInteract=now();}
+function wake(){touchLife();setEmo('surprised',1100,true,'happy');}
+
+/* моргание */
+var blinkStart=-1, nextBlink=now()+2500;
+function blinkNow(){blinkStart=now();}
+function blinkFactor(t){
+  if(blinkStart<0)return 1;
+  var p=(t-blinkStart)/170;
+  if(p>=1){blinkStart=-1;return 1;}
+  return 1-Math.sin(Math.PI*p)*.94;
+}
+
+/* взгляд */
+var gaze={x:0,y:0}, gazeT={x:0,y:0}, nextSaccade=now()+1500;
+
+/* часы */
+var clockUntil=0;
+function showClock(ms){clockUntil=now()+(ms||5000);play('blip');}
+
+/* зззз */
+var zs=[], nextZ=0, nextSnore=0;
+
+/* ---------- Касания ---------- */
+var down=null, holdTimer=null, taps=[], petDist=0, menuOpen=false;
+cv.addEventListener('pointerdown',function(e){
+  if(menuOpen)return;
+  touchLife();
+  down={x:e.clientX,y:e.clientY,t:now(),moved:false,lx:e.clientX,ly:e.clientY};
+  petDist=0;
+  if(emo==='asleep'||emo==='sleepy'){wake();down.woke=true;return;}
+  clearTimeout(holdTimer);
+  holdTimer=setTimeout(function(){
+    if(down&&!down.moved){down.held=true;setEmo('love',2500);}
+  },650);
+});
+cv.addEventListener('pointermove',function(e){
+  if(!down)return;
+  var dx=e.clientX-down.lx, dy=e.clientY-down.ly;
+  petDist+=Math.sqrt(dx*dx+dy*dy);
+  down.lx=e.clientX;down.ly=e.clientY;
+  if(Math.abs(e.clientX-down.x)+Math.abs(e.clientY-down.y)>25){down.moved=true;clearTimeout(holdTimer);}
+  gazeT.x=clamp((e.clientX/W)*2-1,-1,1);
+  gazeT.y=clamp((e.clientY/H)*2-1,-1,1);
+  touchLife();
+  if(down.held){emoUntil=now()+2500;}
+  // поглаживание: много движения пальцем
+  if(petDist>W*1.2&&emo!=='love'){setEmo('love',2500);}
+  else if(emo==='love'&&down.moved){emoUntil=now()+2000;}
+});
+function up(e){
+  if(!down)return;
+  clearTimeout(holdTimer);
+  var d=down;down=null;
+  if(d.woke||d.held)return;
+  var dy=e.clientY-d.y;
+  if(dy<-H*.3&&Math.abs(e.clientX-d.x)<W*.3){showClock(5000);return;}
+  if(d.moved)return;
+  var t=now();
+  taps.push(t);
+  taps=taps.filter(function(x){return t-x<1800;});
+  if(taps.length>=6){taps=[];setEmo('angry',2500);}
+  else if(taps.length>=4){setEmo('surprised',900);}
+  else{setEmo('happy',1600);}
+}
+cv.addEventListener('pointerup',up);
+cv.addEventListener('pointercancel',function(){down=null;clearTimeout(holdTimer);});
+
+/* ---------- Встряхивание ---------- */
+// Два источника: акселерометр (devicemotion) и, если его нет, гироскоп/ориентация.
+var shakes=[], lastShake=0, motionEvents=0, orientEvents=0, lastMag=0, peakMag=0;
+var lastOri=null, SHAKE_SENS=parseFloat(store('emoShake')||'1')||1;
+function shakeHit(){
+  var t=now();
+  if(t-lastShake<90)return;            // один рывок = одно касание счётчика
+  lastShake=t;shakes.push(t);
+  shakes=shakes.filter(function(x){return t-x<1300;});
+  if(shakes.length>=3&&emo!=='dizzy'){
+    shakes=[];touchLife();
+    if(emo==='asleep')wake();
+    setEmo('dizzy',3200,true,'angry');
+  }
+}
+window.addEventListener('devicemotion',function(e){
+  var a=e.acceleration, mag=0;
+  if(a&&a.x!=null){                    // ускорение без гравитации
+    mag=Math.sqrt(a.x*a.x+a.y*a.y+a.z*a.z);
+  }else{
+    a=e.accelerationIncludingGravity;
+    if(!a||a.x==null)return;
+    mag=Math.abs(Math.sqrt(a.x*a.x+a.y*a.y+a.z*a.z)-9.81);
+  }
+  motionEvents++;lastMag=mag;if(mag>peakMag)peakMag=mag;
+  if(mag>7/SHAKE_SENS)shakeHit();
+});
+window.addEventListener('deviceorientation',function(e){
+  if(e.beta==null)return;
+  orientEvents++;
+  if(motionEvents>20){lastOri=null;return;}   // акселерометр работает — запасной не нужен
+  if(lastOri){
+    var d=Math.abs(e.beta-lastOri.b)+Math.abs((e.gamma||0)-lastOri.g);
+    if(d>35/SHAKE_SENS&&d<300)shakeHit();
+  }
+  lastOri={b:e.beta,g:e.gamma||0};
+});
+// диагностика в меню
+setInterval(function(){
+  var el=document.getElementById('sensor');if(!el)return;
+  var txt;
+  if(NATIVE&&motionEvents===0&&orientEvents===0)txt='Датчик движения: данных пока нет.';
+  else if(!window.isSecureContext&&location.protocol==='http:')txt='Датчики заблокированы: страница открыта по http, нужен https.';
+  else if(motionEvents===0&&orientEvents===0)txt='Датчик движения: данных нет. Проверь в Chrome: ⋮ → Настройки → Настройки сайтов → Датчики движения → Разрешить. Во встроенном просмотре Claude датчики не работают.';
+  else txt='Датчик: работает ('+(motionEvents?'акселерометр':'гироскоп')+'), сейчас '+lastMag.toFixed(1)+', пик '+peakMag.toFixed(1)+' (порог '+(7/SHAKE_SENS).toFixed(1)+'). Чувствительность ×'+SHAKE_SENS;
+  el.textContent=txt;
+},500);
+
+/* ---------- Микрофон ---------- */
+var an=null, buf=null, baseline=.02, micCool=0, talkMs=0, micOk=false;
+function startMic(){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia||!ac){setStatus('Микрофон недоступен');return;}
+  navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false}}).then(function(s){
+    var src=ac.createMediaStreamSource(s);
+    an=ac.createAnalyser();an.fftSize=512;
+    buf=new Float32Array(an.fftSize);
+    src.connect(an);micOk=true;setStatus('Микрофон: слушаю');
+  }).catch(function(){setStatus('Микрофон не разрешён (нужен https или локальный файл)');});
+}
+function micLevel(){
+  if(!an||!an.getFloatTimeDomainData)return 0;
+  an.getFloatTimeDomainData(buf);
+  var s=0;for(var i=0;i<buf.length;i++)s+=buf[i]*buf[i];
+  return Math.sqrt(s/buf.length);
+}
+function micUpdate(dt){
+  if(!micOk)return;
+  var t=now();
+  if(t<soundUntil){talkMs=0;return;}            // не реагируем на свои же звуки
+  var lv=micLevel();
+  if(lv<baseline*2)baseline=baseline*.98+lv*.02;
+  baseline=Math.max(baseline,.004);
+  if(t<micCool)return;
+  if(lv>Math.max(.12,baseline*5)){
+    micCool=t+2500;talkMs=0;touchLife();
+    if(emo==='asleep'||emo==='sleepy')wake();else setEmo('surprised',1300,true,'curious');
+    return;
+  }
+  if(lv>Math.max(.025,baseline*2.5)){talkMs+=dt;}else{talkMs=Math.max(0,talkMs-dt*.5);}
+  if(talkMs>600&&emo==='neutral'){
+    talkMs=0;micCool=t+4000;touchLife();setEmo('curious',2200);
+    gazeT.x=(Math.random()-.5)*.6;gazeT.y=-.2;
+  }
+}
+
+/* ---------- Логика ---------- */
+var nextIdle=now()+9000;
+function clamp(v,a,b){return v<a?a:v>b?b:v;}
+function rnd(a,b){return a+Math.random()*(b-a);}
+
+function update(dt){
+  var t=now(), idle=t-lastInteract;
+  if(emoUntil&&t>emoUntil){
+    var n=emoNext;
+    if(!n)n=(idle>SLEEP_AFTER&&emo==='sleepy')?'asleep':'neutral';
+    setEmo(n,n==='neutral'||n==='asleep'?0:1800,n!=='neutral');
+  }
+  if(idle>SLEEP_AFTER&&emo==='neutral'){setEmo('sleepy',4000);}
+
+  // случайное поведение, пока никто не трогает
+  if(t>nextIdle&&emo==='neutral'&&!down){
+    nextIdle=t+rnd(7000,18000);
+    var r=Math.random();
+    if(r<.25)setEmo('curious',2000,Math.random()<.5);
+    else if(r<.42)setEmo('happy',1500,Math.random()<.5);
+    else if(r<.52&&idle>40000)setEmo('sleepy',2500);
+    else if(r<.6)showClock(3500);
+    else{gazeT.x=rnd(-1,1);gazeT.y=rnd(-.6,.6);nextSaccade=t+1200;}
+  }
+
+  // взгляд
+  if(!down&&t>nextSaccade){
+    nextSaccade=t+rnd(900,3500);
+    if(Math.random()<.45){gazeT.x=0;gazeT.y=0;}
+    else{gazeT.x=rnd(-.9,.9);gazeT.y=rnd(-.5,.5);}
+  }
+  if(emo==='asleep'){gazeT.x=0;gazeT.y=0;}
+  var k=Math.min(1,dt/1000*16);
+  gaze.x+=(gazeT.x-gaze.x)*k;gaze.y+=(gazeT.y-gaze.y)*k;
+
+  // моргание
+  if(emo!=='asleep'&&t>nextBlink){
+    blinkNow();
+    nextBlink=t+(Math.random()<.15?220:rnd(2200,6000)); // иногда двойное
+  }
+
+  // форма глаз плавно к цели
+  var tl=target(emo,'L'), tr=target(emo,'R'), kk=Math.min(1,dt/1000*11);
+  for(var key in BASE){eyeL[key]+=(tl[key]-eyeL[key])*kk;eyeR[key]+=(tr[key]-eyeR[key])*kk;}
+
+  // сон: храп и буквы Z
+  if(emo==='asleep'){
+    if(t>nextZ){nextZ=t+1300;zs.push({x:W*.62,y:H*.38,a:0});}
+    if(t>nextSnore){nextSnore=t+4200;play('snore');}
+  }
+  for(var i=zs.length-1;i>=0;i--){zs[i].a+=dt/2600;if(zs[i].a>=1)zs.splice(i,1);}
+
+  micUpdate(dt);
+}
+
+/* ---------- Рисование ---------- */
+function rrect(x,y,w,h,r){
+  r=Math.max(0,Math.min(r,w/2,h/2));
+  g.beginPath();
+  g.moveTo(x+r,y);g.lineTo(x+w-r,y);g.quadraticCurveTo(x+w,y,x+w,y+r);
+  g.lineTo(x+w,y+h-r);g.quadraticCurveTo(x+w,y+h,x+w-r,y+h);
+  g.lineTo(x+r,y+h);g.quadraticCurveTo(x,y+h,x,y+h-r);
+  g.lineTo(x,y+r);g.quadraticCurveTo(x,y,x+r,y);g.closePath();
+}
+function heart(cx,cy,s){
+  g.beginPath();
+  g.moveTo(cx,cy+s*.42);
+  g.bezierCurveTo(cx-s*.75,cy-s*.05,cx-s*.45,cy-s*.62,cx,cy-s*.22);
+  g.bezierCurveTo(cx+s*.45,cy-s*.62,cx+s*.75,cy-s*.05,cx,cy+s*.42);
+  g.closePath();g.fill();
+}
+function spiral(cx,cy,s,rot){
+  g.beginPath();
+  var turns=3, steps=60;
+  for(var i=0;i<=steps;i++){
+    var a=i/steps*turns*Math.PI*2, r=i/steps*s*.48;
+    var x=cx+Math.cos(a+rot)*r, y=cy+Math.sin(a+rot)*r;
+    if(i===0)g.moveTo(x,y);else g.lineTo(x,y);
+  }
+  g.lineWidth=s*.09;g.lineCap='round';g.stroke();
+}
+function setGlow(px){
+  if(glow){g.shadowColor=COLOR;g.shadowBlur=px;}else{g.shadowBlur=0;}
+}
+
+function drawEye(cx,cy,s,isLeft,ew0,eh0,bf,t){
+  var persp=1+(isLeft?-1:1)*gaze.x*.08;
+  var ew=ew0*s.w*persp, eh=Math.max(2,eh0*s.h*bf);
+  var gx=gaze.x*ew0*.32, gy=gaze.y*eh0*.22;
+  var x=cx-ew/2+gx, y=cy-eh/2+s.dy*H+gy;
+  var special=(EXPR[emo]||{}).special;
+  g.fillStyle=COLOR;g.strokeStyle=COLOR;
+  setGlow(ew0*.16);
+  if(special==='heart'){
+    var p=1+Math.sin(t/120)*.07;
+    heart(cx+gx,cy+gy,ew0*1.05*p*bf+ (1-bf)*2);
+    g.shadowBlur=0;return;
+  }
+  if(special==='spiral'){
+    spiral(cx+gx,cy+gy,ew0*1.05,(isLeft?1:-1)*t/140);
+    g.shadowBlur=0;return;
+  }
+  rrect(x,y,ew,eh,Math.min(ew,eh)*s.r);g.fill();
+  g.shadowBlur=0;g.fillStyle='#000';
+  // веки
+  var lt=isLeft?s.tO:s.tI, rt=isLeft?s.tI:s.tO;
+  if(lt>.01||rt>.01){
+    g.beginPath();
+    g.moveTo(x-6,y-6);g.lineTo(x+ew+6,y-6);
+    g.lineTo(x+ew+6,y+eh*rt);g.lineTo(x-6,y+eh*lt);
+    g.closePath();g.fill();
+  }
+  // щёчка (улыбка)
+  if(s.b>.01){
+    var ry=eh*.6;
+    g.beginPath();
+    g.ellipse(x+ew/2,y+eh*(1-s.b)+ry,ew*.8,ry,0,0,Math.PI*2);
+    g.fill();
+  }
+}
+
+function drawClock(alpha){
+  var d=new Date();
+  var hh=('0'+d.getHours()).slice(-2), mm=('0'+d.getMinutes()).slice(-2);
+  var colon=(d.getSeconds()%2===0)?':':' ';
+  var fs=Math.min(H*.38,W*.24);
+  g.globalAlpha=alpha;
+  g.fillStyle=COLOR;setGlow(fs*.12);
+  g.font='bold '+fs+'px "Courier New",monospace';
+  g.textAlign='center';g.textBaseline='middle';
+  g.fillText(hh+colon+mm,W/2,H/2);
+  g.shadowBlur=0;g.globalAlpha=1;
+}
+
+function draw(t){
+  g.fillStyle='#000';g.fillRect(0,0,W,H);
+  var ca=clockUntil>t?Math.min(1,(clockUntil-t)/300):0;
+  if(ca>=1){drawClock(1);return;}
+  var ew=Math.min(W*.27,H*.42), eh=ew*1.15, dist=ew*1.55;
+  var cx=W/2, cy=H/2, bf=blinkFactor(t);
+  g.globalAlpha=1-ca;
+  drawEye(cx-dist/2,cy,eyeL,true,ew,eh,bf,t);
+  drawEye(cx+dist/2,cy,eyeR,false,ew,eh,bf,t);
+  g.globalAlpha=1;
+  if(ca>0)drawClock(ca);
+  // Z-буквы
+  for(var i=0;i<zs.length;i++){
+    var z=zs[i], fs=ew*(.18+z.a*.3);
+    g.globalAlpha=(1-z.a)*.9;g.fillStyle=COLOR;
+    g.font='bold '+fs+'px sans-serif';g.textAlign='center';
+    g.fillText('z',z.x+z.a*ew*.9,z.y-z.a*ew*1.1);
+  }
+  g.globalAlpha=1;
+}
+
+var last=now(), running=false;
+function frame(){
+  var t=now(), dt=Math.min(100,t-last);last=t;
+  update(dt);draw(t);
+  requestAnimationFrame(frame);
+}
+
+/* ---------- Экран, wake lock ---------- */
+var wl=null;
+function keepAwake(){
+  try{
+    if('wakeLock' in navigator){navigator.wakeLock.request('screen').then(function(l){wl=l;}).catch(function(){});}
+  }catch(e){}
+}
+document.addEventListener('visibilitychange',function(){
+  if(document.visibilityState==='visible'){keepAwake();if(ac&&ac.resume)ac.resume();}
+});
+function goFull(){
+  var el=document.documentElement;
+  try{
+    var p=(el.requestFullscreen||el.webkitRequestFullscreen||function(){}).call(el);
+    if(p&&p.then)p.then(lockLand).catch(function(){});else lockLand();
+  }catch(e){}
+}
+function lockLand(){
+  try{if(screen.orientation&&screen.orientation.lock)screen.orientation.lock('landscape').catch(function(){});}catch(e){}
+}
+function setStatus(s){document.getElementById('status').textContent=s;}
+
+/* ---------- Старт ---------- */
+function startRobot(){
+  initAudio();
+  if(ac&&ac.resume)ac.resume();
+  goFull();keepAwake();
+  try{
+    if(window.DeviceMotionEvent&&typeof DeviceMotionEvent.requestPermission==='function'){
+      DeviceMotionEvent.requestPermission().catch(function(){});
+    }
+  }catch(e){}
+  if(document.getElementById('useMic').checked)startMic();
+  document.getElementById('start').style.display='none';
+  touchLife();
+  setEmo('asleep',700,false,'surprised');
+  setTimeout(function(){if(emo==='surprised'||emo==='neutral')setEmo('happy',1800,true);},1700);
+  setTimeout(function(){say(ROBOT_NAME+'!');},2200);
+}
+document.getElementById('go').addEventListener('click',startRobot);
+// В приложении стартовый экран не нужен: Android сам держит экран и даёт микрофон.
+if(NATIVE){document.body.className+=' in-app';startRobot();}
+if(!running){running=true;requestAnimationFrame(frame);}
+
+/* ---------- Меню ---------- */
+var menu=document.getElementById('menu');
+var eb=document.getElementById('emoBtns');
+Object.keys(NAMES).forEach(function(n){
+  var b=document.createElement('button');b.textContent=NAMES[n];
+  b.addEventListener('click',function(){
+    initAudio();closeMenu();touchLife();
+    setEmo(n,n==='asleep'?0:3000);
+  });
+  eb.appendChild(b);
+});
+function openMenu(){menuOpen=true;menu.style.display='block';}
+function closeMenu(){menuOpen=false;menu.style.display='none';}
+document.getElementById('gear').addEventListener('click',openMenu);
+document.getElementById('bClose').addEventListener('click',closeMenu);
+document.getElementById('bClock').addEventListener('click',function(){closeMenu();showClock(6000);});
+var bS=document.getElementById('bSound'), bG=document.getElementById('bGlow');
+function labels(){bS.textContent='Звук: '+(muted?'выкл':'вкл');bG.textContent='Свечение: '+(glow?'вкл':'выкл');}
+labels();
+bS.addEventListener('click',function(){muted=!muted;store('emoMuted',muted?'1':'0');labels();initAudio();play('blip');});
+bG.addEventListener('click',function(){glow=!glow;store('emoGlow',glow?'1':'0');labels();});
+document.getElementById('bColor').addEventListener('click',function(){
+  colorIdx=(colorIdx+1)%COLORS.length;COLOR=COLORS[colorIdx];store('emoColor',String(colorIdx));
+  closeMenu();setEmo('happy',1200);
+});
+document.getElementById('bShake').addEventListener('click',function(){
+  var opts=[1,1.5,2,3,.7];SHAKE_SENS=opts[(opts.indexOf(SHAKE_SENS)+1)%opts.length];
+  store('emoShake',String(SHAKE_SENS));peakMag=0;play('blip');
+});
+document.getElementById('bFull').addEventListener('click',function(){closeMenu();goFull();});
+document.getElementById('bSay').addEventListener('click',function(){lastSay=0;say(ROBOT_NAME);});
+document.getElementById('bPitch').addEventListener('click',function(){
+  voicePitch=PITCHES[(PITCHES.indexOf(voicePitch)+1)%PITCHES.length];
+  store('bipoPitch',String(voicePitch));applyVoice();voiceStatus();lastSay=0;say(ROBOT_NAME);
+});
+document.getElementById('bAndroid').addEventListener('click',function(){if(NATIVE)NATIVE.openSettings();});
+document.getElementById('bHome').addEventListener('click',function(){if(NATIVE)NATIVE.openHomeSettings();});
+document.getElementById('gear').addEventListener('click',voiceStatus);
+})();
+</script>
+</body>
+</html>

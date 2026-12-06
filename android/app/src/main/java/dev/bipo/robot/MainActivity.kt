@@ -1,0 +1,193 @@
+package dev.bipo.robot
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.provider.Settings
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.view.View
+import android.view.WindowManager
+import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.os.VibrationEffect
+import android.os.Vibrator
+import org.json.JSONObject
+import java.util.Locale
+
+/**
+ * The whole app is one screen: a full-screen WebView with Bipo's face (web/index.html).
+ * Kotlin only does what the web page cannot do by itself:
+ *  - keep the screen on, hide system bars, ask for the microphone;
+ *  - speak with Android text-to-speech;
+ *  - vibrate, open Android settings.
+ * JavaScript calls it through the object `window.BipoNative`.
+ */
+class MainActivity : Activity() {
+
+    private lateinit var web: WebView
+    private var tts: TextToSpeech? = null
+    private var ttsStatus = "starting"   // starting | ok | no-russian | error
+    private var pitch = 1.7f             // higher = smaller, cuter robot
+    private var rate = 1.05f
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // Screen never sleeps and shows Bipo even above the lock screen.
+        @Suppress("DEPRECATION")
+        window.addFlags(
+            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+        )
+
+        web = WebView(this)
+        setContentView(web)
+        web.settings.javaScriptEnabled = true
+        web.settings.domStorageEnabled = true                 // localStorage for settings
+        web.settings.mediaPlaybackRequiresUserGesture = false // sounds without a first tap
+        web.settings.allowFileAccess = true
+        web.addJavascriptInterface(Bridge(), "BipoNative")
+
+        // The page asks for the microphone (getUserMedia): allow it if Android allowed it.
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest) {
+                runOnUiThread {
+                    if (hasMic()) request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+                    else request.deny()
+                }
+            }
+        }
+
+        web.loadUrl("file:///android_asset/web/index.html")
+
+        if (!hasMic()) requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+        startTts()
+    }
+
+    private fun hasMic() =
+        checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, res: IntArray) {
+        // Tell the page, it will start listening.
+        js("window.bipoNativeEvent&&bipoNativeEvent('mic'," + hasMic() + ")")
+    }
+
+    // ---------- Text-to-speech ----------
+
+    private fun startTts() {
+        tts = TextToSpeech(this) { status ->
+            val t = tts
+            if (status != TextToSpeech.SUCCESS || t == null) {
+                ttsStatus = "error"
+            } else {
+                val r = t.setLanguage(Locale("ru", "RU"))
+                ttsStatus = if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED)
+                    "no-russian" else "ok"
+                t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(id: String) = js("window.bipoNativeEvent&&bipoNativeEvent('speak','start')")
+                    override fun onDone(id: String) = js("window.bipoNativeEvent&&bipoNativeEvent('speak','done')")
+                    @Deprecated("old API, still required")
+                    override fun onError(id: String) = js("window.bipoNativeEvent&&bipoNativeEvent('speak','done')")
+                })
+            }
+            js("window.bipoNativeEvent&&bipoNativeEvent('tts','$ttsStatus')")
+        }
+    }
+
+    /** Run JavaScript in the page (always on the UI thread). */
+    private fun js(code: String) = runOnUiThread { web.evaluateJavascript(code, null) }
+
+    /** Everything here is callable from JavaScript as BipoNative.xxx(). */
+    inner class Bridge {
+        @JavascriptInterface
+        fun say(text: String) {
+            val t = tts ?: return
+            if (ttsStatus != "ok") return
+            t.setPitch(pitch)
+            t.setSpeechRate(rate)
+            t.speak(text, TextToSpeech.QUEUE_FLUSH, null, "bipo")
+        }
+
+        @JavascriptInterface
+        fun setVoice(newPitch: Float, newRate: Float) {
+            pitch = newPitch.coerceIn(0.5f, 2.5f)
+            rate = newRate.coerceIn(0.5f, 2f)
+        }
+
+        @JavascriptInterface
+        fun info(): String = JSONObject()
+            .put("tts", ttsStatus)
+            .put("engine", tts?.defaultEngine ?: "")
+            .put("mic", hasMic())
+            .put("version", BuildConfigVersion.NAME)
+            .toString()
+
+        @JavascriptInterface
+        fun vibrate(ms: Int) {
+            val v = getSystemService(Vibrator::class.java) ?: return
+            v.vibrate(VibrationEffect.createOneShot(ms.toLong().coerceIn(1, 1000), VibrationEffect.DEFAULT_AMPLITUDE))
+        }
+
+        /** Way out for the owner: open normal Android settings. */
+        @JavascriptInterface
+        fun openSettings() = runOnUiThread {
+            startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+
+        /** Choose which app is the home screen (Bipo or the normal launcher). */
+        @JavascriptInterface
+        fun openHomeSettings() = runOnUiThread {
+            startActivity(Intent(Settings.ACTION_HOME_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    // ---------- Full screen ----------
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            // Old API, but the right one for Android 8 (the new one needs Android 11).
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                or View.SYSTEM_UI_FLAG_FULLSCREEN
+                or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        web.onResume()
+        js("window.bipoNativeEvent&&bipoNativeEvent('resume',true)")
+    }
+
+    override fun onPause() {
+        web.onPause()
+        super.onPause()
+    }
+
+    /** "Back" does nothing: Bipo is not an app you leave by accident. */
+    @Deprecated("old API, still used on Android 8")
+    override fun onBackPressed() {}
+
+    override fun onDestroy() {
+        tts?.shutdown()
+        web.destroy()
+        super.onDestroy()
+    }
+}
+
+/** App version for the settings menu (kept here to avoid enabling BuildConfig). */
+object BuildConfigVersion {
+    const val NAME = "0.1.0"
+}

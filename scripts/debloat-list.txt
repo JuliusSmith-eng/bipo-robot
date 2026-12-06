@@ -1,0 +1,57 @@
+# Apps that are safe to remove on Huawei Y5 2018 (DRA-L21), Android 8.1.
+# One package per line. Lines starting with # are ignored.
+#
+# NEVER add: android, com.android.systemui, com.android.settings, com.android.phone,
+# com.google.android.packageinstaller, com.android.chrome (it is the WebView here!),
+# com.google.android.tts (Bipo's voice), com.google.android.gms, com.google.android.gsf,
+# com.touchtype.swiftkey (the only keyboard), com.huawei.android.launcher (fallback home),
+# com.huawei.systemmanager, com.huawei.iaware, com.huawei.powergenie, com.huawei.hwid.
+
+# Games
+com.gameloft.android.GloftANPH
+com.gameloft.android.GloftDBMF
+com.gameloft.android.GloftDMKF
+com.gameloft.android.GloftPDMF
+com.gameloft.android.GloftSMIF
+
+# Partner apps
+com.facebook.katana
+com.facebook.appmanager
+com.facebook.services
+com.facebook.system
+com.netflix.mediaclient
+com.netflix.partner.activation
+com.ebay.mobile
+com.ebay.carrier
+com.booking
+
+# Google apps
+com.google.android.apps.docs
+com.google.android.apps.docs.editors.docs
+com.google.android.apps.docs.editors.sheets
+com.google.android.apps.docs.editors.slides
+com.google.android.apps.maps
+com.google.android.apps.photos
+com.google.android.apps.tachyon
+com.google.android.apps.messaging
+com.google.android.music
+com.google.android.videos
+com.google.android.youtube
+com.google.android.gm
+com.google.android.googlequicksearchbox
+com.google.android.feedback
+
+# Huawei apps
+com.huawei.himovie
+com.huawei.android.tips
+com.huawei.android.totemweather
+com.huawei.android.totemweatherapp
+com.huawei.android.totemweatherwidget
+com.huawei.appmarket
+com.huawei.android.FMRadio
+com.huawei.android.hwouc
+com.android.mediacenter
+
+# Mail
+com.android.email
+com.android.exchange

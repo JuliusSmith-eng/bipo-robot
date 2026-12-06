@@ -1,0 +1,37 @@
+name: Build APK
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The face must stay plain JavaScript that old phones understand: check syntax.
+      - name: Check face JavaScript
+        run: |
+          python3 -c "import re,sys; s=open('web/index.html',encoding='utf-8').read(); open('face.js','w').write(re.search(r'<script>(.*)</script>',s,re.S).group(1))"
+          node --check face.js
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # No Gradle wrapper in the repo: CI downloads this exact Gradle version.
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.6.0"
+
+      - name: Build debug APK
+        run: gradle -p android assembleDebug --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: bipo-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
