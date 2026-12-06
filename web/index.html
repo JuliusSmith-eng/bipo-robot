@@ -490,7 +490,11 @@ function showHeard(t){
 /* ---------- Характер и память (mind.js) ---------- */
 var MIND=window.BipoMind;
 var lux=-1, darkSince=0, sleptInDark=false, lastPower=null, mindTimer=0;
-function isDark(){return lux>=0&&lux<5;}
+// «Темно» — относительно самого яркого света, что Бипо видел за последние часы.
+// Датчики у телефонов разные (а чехол может их прикрыть), поэтому если датчик
+// ни разу не показал больше 20 лк, сон по темноте выключен.
+var luxMax=parseFloat(store('bipoLuxMax')||'0')||0, luxMaxAt=now();
+function isDark(){return lux>=0&&luxMax>=20&&lux<Math.max(2,luxMax*.1);}
 function ownerName(){return MIND.get().owner;}
 // Любое общение с Бипо. Если хозяин вернулся после долгого отсутствия — радостная встреча.
 function interact(kind){
@@ -530,6 +534,8 @@ function mindTick(){
 }
 function onLight(v){
   lux=v;
+  if(v>luxMax){luxMax=v;store('bipoLuxMax',String(Math.round(v)));}
+  else if(now()-luxMaxAt>60000){luxMaxAt=now();luxMax=Math.max(v,luxMax*.995);store('bipoLuxMax',String(Math.round(luxMax)));} // за ~3 часа «забывает» яркий свет
   if(isDark()){if(!darkSince)darkSince=now();}
   else{
     if(emo==='asleep'&&sleptInDark&&v>30){sleptInDark=false;touchLife();wake();lastSay=0;say('утро!');}
@@ -557,7 +563,7 @@ function mindStatus(){
   var ua=MIND.usualArrival();
   el.textContent=(m.owner?'Хозяин: '+m.owner+' · ':'')+'Дружба: уровень '+MIND.level()+
     ' · Радость '+r(m.joy)+' · Бодрость '+r(m.energy)+' · Привязанность '+r(m.bond)+' · Скука '+r(m.boredom)+
-    (ua>=0?' · обычно приходишь в '+ua+':00':'')+(lux>=0?' · свет '+r(lux)+' лк':'');
+    (ua>=0?' · обычно приходишь в '+ua+':00':'')+(lux>=0?' · свет '+r(lux)+' лк (макс '+r(luxMax)+(luxMax<20?', сон по темноте выкл':'')+')':'');
 }
 // Знакомство: спросить имя хозяина (вводится на экране).
 function askName(){
