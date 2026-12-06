@@ -44,6 +44,13 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Light, proximity and charger. */
+    private val senses by lazy {
+        Senses(this) { type, value ->
+            js("window.bipoNativeEvent&&bipoNativeEvent(" + JSONObject.quote(type) + "," + JSONObject.quote(value) + ")")
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -87,6 +94,9 @@ class MainActivity : Activity() {
         if (!hasMic()) requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
         startTts()
     }
+
+    /** Called by the page when it is ready to receive sensor events. */
+    private fun startSenses() = runOnUiThread { senses.start() }
 
     private fun hasMic() =
         checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -150,6 +160,9 @@ class MainActivity : Activity() {
             ears.start()
             return true
         }
+
+        @JavascriptInterface
+        fun senses() = startSenses()
 
         @JavascriptInterface
         fun setVoice(newPitch: Float, newRate: Float) {
@@ -217,6 +230,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         ears.stop()
+        senses.stop()
         tts?.shutdown()
         web.destroy()
         super.onDestroy()

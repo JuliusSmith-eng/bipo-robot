@@ -29,6 +29,11 @@
     padding:10px 14px;font-size:15px}
   #help{color:#9cc;font-size:13px;line-height:1.5}
   .native{display:none}
+  #ask{display:none;z-index:6;background:rgba(0,0,0,.85);align-items:center;justify-content:center}
+  #askBox{text-align:center;color:#bff}
+  #askText{font-size:22px;margin-bottom:14px;color:#22e6ff}
+  #askInput{font-size:22px;padding:10px 14px;border-radius:12px;border:1px solid #22e6ff;
+    background:#031a1e;color:#fff;width:260px;text-align:center}
   .in-app .native{display:inline-block}
 </style>
 </head>
@@ -44,6 +49,13 @@
 </div>
 
 <button id="gear" aria-label="Меню">⚙</button>
+<div id="ask" class="full">
+  <div id="askBox">
+    <div id="askText">Как тебя зовут?</div>
+    <input id="askInput" maxlength="30" autocomplete="off">
+    <button class="big" id="askOk">Готово</button>
+  </div>
+</div>
 <div id="menu">
   <h2>Эмоции</h2>
   <div class="grid" id="emoBtns"></div>
@@ -57,6 +69,8 @@
     <button id="bShake">Чувствительность тряски</button>
     <button id="bSay">Скажи имя</button>
     <button id="bPitch">Тон голоса</button>
+    <button id="bOwner">Имя хозяина</button>
+    <button id="bForget">Сбросить память</button>
     <button id="bAndroid" class="native">Настройки Android</button>
     <button id="bHome" class="native">Выбрать главный экран</button>
     <button id="bClose">Закрыть</button>
@@ -64,11 +78,14 @@
   <div id="help">
     Тап — радость · 6 быстрых тапов — злость · удержание — любовь ·
     погладить пальцем — любовь · свайп вверх — часы · встряхнуть — головокружение ·
-    громкий звук — испуг · разговор рядом — любопытство · 90 сек без внимания — сон.
+    громкий звук — испуг · разговор рядом — любопытство · темно или устал — засыпает ·
+    поднести руку к экрану — заметит · отключить зарядку — удивится.
+    <br><b><span id="mindInfo"></span></b>
     <br><span id="status"></span><br><span id="voice"></span><br><span id="sensor"></span>
   </div>
 </div>
 
+<script src="mind.js"></script>
 <script src="commands.js"></script>
 <script>
 (function(){
@@ -204,6 +221,9 @@ window.bipoNativeEvent=function(type,val){
   else if(type==='level'){nativeLevel=parseFloat(val)||0;}
   else if(type==='ears'){earsState=val;if(val==='ready'){micOk=true;setStatus('Уши: слушаю');}else setStatus('Уши: '+val);}
   else if(type==='heard'){heard(val);}
+  else if(type==='light'){onLight(parseFloat(val));}
+  else if(type==='near'){onNear(val==='true');}
+  else if(type==='power'){try{onPower(JSON.parse(val));}catch(e){}}
 };
 function voiceStatus(){
   var el=document.getElementById('voice');if(!el)return;
@@ -255,7 +275,7 @@ cv.addEventListener('pointerdown',function(e){
   if(emo==='asleep'||emo==='sleepy'){wake();down.woke=true;return;}
   clearTimeout(holdTimer);
   holdTimer=setTimeout(function(){
-    if(down&&!down.moved){down.held=true;setEmo('love',2500);}
+    if(down&&!down.moved){down.held=true;interact('pet');setEmo('love',2500);}
   },650);
 });
 cv.addEventListener('pointermove',function(e){
@@ -269,7 +289,7 @@ cv.addEventListener('pointermove',function(e){
   touchLife();
   if(down.held){emoUntil=now()+2500;}
   // поглаживание: много движения пальцем
-  if(petDist>W*1.2&&emo!=='love'){setEmo('love',2500);}
+  if(petDist>W*1.2&&emo!=='love'){interact('pet');setEmo('love',2500);}
   else if(emo==='love'&&down.moved){emoUntil=now()+2000;}
 });
 function up(e){
@@ -283,8 +303,10 @@ function up(e){
   var t=now();
   taps.push(t);
   taps=taps.filter(function(x){return t-x<1800;});
+  interact('tap');
   if(taps.length>=6){taps=[];setEmo('angry',2500);}
   else if(taps.length>=4){setEmo('surprised',900);}
+  else if(MIND.level()>=3&&Math.random()<.2)setEmo('love',1600);   // старый друг — чаще нежничает
   else{setEmo('happy',1600);}
 }
 cv.addEventListener('pointerup',up);
@@ -302,6 +324,7 @@ function shakeHit(){
   if(shakes.length>=3&&emo!=='dizzy'){
     shakes=[];touchLife();
     if(emo==='asleep')wake();
+    interact('shake');
     setEmo('dizzy',3200,true,'angry');
   }
 }
@@ -422,11 +445,20 @@ function heard(text){
 }
 function doCommand(c){
   var sp=c.special;
+  interact(c.mind||'talk');
+  if(sp==='dance')MIND.did('dance');
+  if(sp==='owner'){
+    lastSay=0;
+    if(ownerName()){setEmo('love',2000,true);say(ownerName()+'!');}
+    else{setEmo('sad',1500,true);say('не знаю...');setTimeout(askName,1800);}
+    return;
+  }
   if(sp==='quiet'){quietUntil=now()+10*60000;setEmo(c.emotion||'sad',2000,false);return;}
   if(sp==='wake'){if(emo==='asleep'||emo==='sleepy')wake();quietUntil=0;}
   if(sp==='sleep'){setEmo('sleepy',2500,true,'asleep');}
   else if(sp==='dance'){dance();}
   else if(sp==='clock'){
+    MIND.did('clock');
     showClock(6000);var d=new Date();lastSay=0;say(d.getHours()+':'+('0'+d.getMinutes()).slice(-2));return;
   }
   else if(sp==='look'){gazeT.x=0;gazeT.y=0;nextSaccade=now()+4000;setEmo(c.emotion||'surprised',900,true,'happy');}
@@ -455,6 +487,93 @@ function showHeard(t){
   clearTimeout(heardTimer);heardTimer=setTimeout(function(){heardEl.style.display='none';},2500);
 }
 
+/* ---------- Характер и память (mind.js) ---------- */
+var MIND=window.BipoMind;
+var lux=-1, darkSince=0, sleptInDark=false, lastPower=null, mindTimer=0;
+function isDark(){return lux>=0&&lux<5;}
+function ownerName(){return MIND.get().owner;}
+// Любое общение с Бипо. Если хозяин вернулся после долгого отсутствия — радостная встреча.
+function interact(kind){
+  if(MIND.event(kind))setTimeout(welcomeBack,700);
+}
+function welcomeBack(){
+  if(emo==='asleep')wake();
+  setEmo('love',2500,true,'happy');
+  lastSay=0;say(ownerName()?'привет, '+ownerName()+'!':'привет!');
+}
+// Что Бипо делает сам, когда его не трогают (выбор зависит от настроения и похвал).
+function idleAction(a){
+  var t=now(), bored=MIND.mood()==='bored';
+  MIND.did(a);
+  if(a==='curious')setEmo('curious',2000,Math.random()<.5);
+  else if(a==='happy')setEmo('happy',1500,Math.random()<.5);
+  else if(a==='sad')setEmo('sad',2200,Math.random()<.4);
+  else if(a==='sleepy')setEmo('sleepy',2500,true);
+  else if(a==='clock')showClock(3500);
+  else if(a==='dance')dance();
+  else if(a==='sigh'){setEmo('sad',1600,false);tone(420,260,.6,'sine',.07);
+    if(bored&&Math.random()<.35){lastSay=0;say('скучно...');}}
+  else{gazeT.x=rnd(-1,1);gazeT.y=rnd(-.6,.6);nextSaccade=t+1200;}
+}
+// Сколько бездействия до сна: бодрый и при свете — долго, уставший или в темноте — быстро.
+function sleepAfter(){
+  var e=MIND.get().energy;
+  if(isDark()||e<20)return 30000;
+  if(e<50)return 90000;
+  return 10*60000;
+}
+function mindTick(){
+  MIND.tick(10,{asleep:emo==='asleep',dark:isDark(),idleSec:(now()-lastInteract)/1000});
+  MIND.save();
+  // выспался и светло — просыпается сам
+  if(emo==='asleep'&&MIND.get().energy>95&&!isDark()&&now()-lastInteract>60000){touchLife();wake();}
+}
+function onLight(v){
+  lux=v;
+  if(isDark()){if(!darkSince)darkSince=now();}
+  else{
+    if(emo==='asleep'&&sleptInDark&&v>30){sleptInDark=false;touchLife();wake();lastSay=0;say('утро!');}
+    darkSince=0;
+  }
+}
+function onNear(isNear){
+  if(!isNear)return;
+  if(emo==='asleep'){blinkNow();return;}            // во сне только шевельнётся
+  touchLife();interact('tap');
+  gazeT.x=0;gazeT.y=-.1;nextSaccade=now()+2500;
+  setEmo('surprised',700,true,'curious');
+}
+function onPower(p){
+  if(lastPower&&p.charging!==lastPower.charging){
+    touchLife();
+    if(p.charging){setEmo('happy',1800,true);lastSay=0;say('ням!');}
+    else{if(emo==='asleep')wake();setEmo('surprised',1500,true,'sad');lastSay=0;say('ой!');}
+  }
+  lastPower=p;
+}
+function mindStatus(){
+  var el=document.getElementById('mindInfo');if(!el)return;
+  var m=MIND.get(), r=function(v){return Math.round(v);};
+  var ua=MIND.usualArrival();
+  el.textContent=(m.owner?'Хозяин: '+m.owner+' · ':'')+'Дружба: уровень '+MIND.level()+
+    ' · Радость '+r(m.joy)+' · Бодрость '+r(m.energy)+' · Привязанность '+r(m.bond)+' · Скука '+r(m.boredom)+
+    (ua>=0?' · обычно приходишь в '+ua+':00':'')+(lux>=0?' · свет '+r(lux)+' лк':'');
+}
+// Знакомство: спросить имя хозяина (вводится на экране).
+function askName(){
+  var box=document.getElementById('ask'), inp=document.getElementById('askInput');
+  inp.value=ownerName()||'';box.style.display='flex';
+  setEmo('curious',4000,true);lastSay=0;say('как тебя зовут?');
+  setTimeout(function(){inp.focus();},300);
+}
+document.getElementById('askOk').addEventListener('click',function(){
+  var v=document.getElementById('askInput').value.trim();
+  document.getElementById('ask').style.display='none';
+  if(!v)return;
+  MIND.setOwner(v);interact('greet');touchLife();
+  setEmo('love',2500,true,'happy');lastSay=0;say('привет, '+v+'!');
+});
+
 /* ---------- Логика ---------- */
 var nextIdle=now()+9000;
 function clamp(v,a,b){return v<a?a:v>b?b:v;}
@@ -464,20 +583,16 @@ function update(dt){
   var t=now(), idle=t-lastInteract;
   if(emoUntil&&t>emoUntil){
     var n=emoNext;
-    if(!n)n=(idle>SLEEP_AFTER&&emo==='sleepy')?'asleep':'neutral';
+    if(!n)n=(idle>sleepAfter()&&emo==='sleepy')?'asleep':'neutral';
+    if(n==='asleep'&&isDark())sleptInDark=true;
     setEmo(n,n==='neutral'||n==='asleep'?0:1800,n!=='neutral');
   }
-  if(idle>SLEEP_AFTER&&emo==='neutral'){setEmo('sleepy',4000);}
+  if(idle>sleepAfter()&&emo==='neutral'){setEmo('sleepy',4000);}
 
   // случайное поведение, пока никто не трогает
   if(t>nextIdle&&emo==='neutral'&&!down){
     nextIdle=t+rnd(7000,18000);
-    var r=Math.random();
-    if(r<.25)setEmo('curious',2000,Math.random()<.5);
-    else if(r<.42)setEmo('happy',1500,Math.random()<.5);
-    else if(r<.52&&idle>40000)setEmo('sleepy',2500);
-    else if(r<.6)showClock(3500);
-    else{gazeT.x=rnd(-1,1);gazeT.y=rnd(-.6,.6);nextSaccade=t+1200;}
+    idleAction(MIND.pickIdle());
   }
 
   // взгляд
@@ -678,8 +793,10 @@ function startRobot(){
       DeviceMotionEvent.requestPermission().catch(function(){});
     }
   }catch(e){}
-  if(NATIVE)startEars();
+  if(NATIVE){startEars();if(NATIVE.senses)NATIVE.senses();}
   else if(document.getElementById('useMic').checked)startMic();
+  if(!mindTimer)mindTimer=setInterval(mindTick,10000);
+  if(!ownerName())setTimeout(askName,4500);              // первое знакомство
   document.getElementById('start').style.display='none';
   touchLife();
   setEmo('asleep',700,false,'surprised');
@@ -729,6 +846,12 @@ document.getElementById('bPitch').addEventListener('click',function(){
 document.getElementById('bAndroid').addEventListener('click',function(){if(NATIVE)NATIVE.openSettings();});
 document.getElementById('bHome').addEventListener('click',function(){if(NATIVE)NATIVE.openHomeSettings();});
 document.getElementById('gear').addEventListener('click',voiceStatus);
+document.getElementById('gear').addEventListener('click',mindStatus);
+document.getElementById('bOwner').addEventListener('click',function(){closeMenu();askName();});
+document.getElementById('bForget').addEventListener('click',function(){
+  if(!confirm('Бипо забудет хозяина, дружбу и всё, чему научился. Точно?'))return;
+  MIND.reset();closeMenu();setEmo('dizzy',2000,true,'curious');setTimeout(askName,2500);
+});
 })();
 </script>
 </body>
