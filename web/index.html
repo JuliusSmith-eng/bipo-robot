@@ -472,21 +472,34 @@ function drawEye(cx,cy,s,isLeft,ew0,eh0,bf,t){
     spiral(cx+gx,cy+gy,ew0*1.05,(isLeft?1:-1)*t/140);
     g.shadowBlur=0;return;
   }
-  rrect(x,y,ew,eh,Math.min(ew,eh)*s.r);g.fill();
-  g.shadowBlur=0;g.fillStyle='#000';
+  // Свечение: несколько полупрозрачных слоёв вместо shadowBlur.
+  // shadowBlur на слабых телефонах в 2 раза снижает частоту кадров.
+  g.shadowBlur=0;
+  var rr=Math.min(ew,eh)*s.r, pad=0;
+  if(glow){
+    var ga=g.globalAlpha, step=ew0*.035;
+    for(var i=4;i>=1;i--){
+      g.globalAlpha=ga*.09;
+      rrect(x-i*step,y-i*step,ew+2*i*step,eh+2*i*step,rr+i*step);g.fill();
+    }
+    g.globalAlpha=ga;pad=4*step;
+  }
+  rrect(x,y,ew,eh,rr);g.fill();
+  g.fillStyle='#000';
   // веки
   var lt=isLeft?s.tO:s.tI, rt=isLeft?s.tI:s.tO;
   if(lt>.01||rt>.01){
     g.beginPath();
-    g.moveTo(x-6,y-6);g.lineTo(x+ew+6,y-6);
-    g.lineTo(x+ew+6,y+eh*rt);g.lineTo(x-6,y+eh*lt);
+    var m=6+pad;
+    g.moveTo(x-m,y-m);g.lineTo(x+ew+m,y-m);
+    g.lineTo(x+ew+m,y+eh*rt);g.lineTo(x-m,y+eh*lt);
     g.closePath();g.fill();
   }
   // щёчка (улыбка)
   if(s.b>.01){
     var ry=eh*.6;
     g.beginPath();
-    g.ellipse(x+ew/2,y+eh*(1-s.b)+ry,ew*.8,ry,0,0,Math.PI*2);
+    g.ellipse(x+ew/2,y+eh*(1-s.b)+ry,ew*.8+pad,ry+pad,0,0,Math.PI*2);
     g.fill();
   }
 }

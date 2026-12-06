@@ -14,9 +14,28 @@ android {
         versionName = "0.1.0"
     }
 
+    // One signing key for every build, so new APKs install over old ones without
+    // deleting Bipo's memory. The key comes from GitHub Secrets (see docs).
+    // Without the secrets (for example in a fork) the standard debug key is used.
+    val keystoreFile = System.getenv("BIPO_KEYSTORE_FILE")
+    signingConfigs {
+        if (keystoreFile != null) {
+            create("bipo") {
+                storeFile = file(keystoreFile)
+                storePassword = System.getenv("BIPO_KEYSTORE_PASSWORD")
+                keyAlias = "bipo"
+                keyPassword = System.getenv("BIPO_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            if (keystoreFile != null) signingConfig = signingConfigs.getByName("bipo")
+        }
         release {
             isMinifyEnabled = false
+            if (keystoreFile != null) signingConfig = signingConfigs.getByName("bipo")
         }
     }
 

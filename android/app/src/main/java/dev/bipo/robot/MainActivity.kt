@@ -15,6 +15,7 @@ import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.os.VibrationEffect
 import android.os.Vibrator
 import org.json.JSONObject
@@ -70,6 +71,9 @@ class MainActivity : Activity() {
                 }
             }
         }
+
+        // Links never leave Bipo (without this Android would open them in the browser).
+        web.webViewClient = WebViewClient()
 
         web.loadUrl("file:///android_asset/web/index.html")
 
