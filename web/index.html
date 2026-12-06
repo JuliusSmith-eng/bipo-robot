@@ -451,9 +451,7 @@ function spiral(cx,cy,s,rot){
   }
   g.lineWidth=s*.09;g.lineCap='round';g.stroke();
 }
-function setGlow(px){
-  if(glow){g.shadowColor=COLOR;g.shadowBlur=px;}else{g.shadowBlur=0;}
-}
+function setGlow(px){g.shadowBlur=0;}  // свечение теперь в drawGlow()
 
 function drawEye(cx,cy,s,isLeft,ew0,eh0,bf,t){
   var persp=1+(isLeft?-1:1)*gaze.x*.08;
@@ -472,18 +470,9 @@ function drawEye(cx,cy,s,isLeft,ew0,eh0,bf,t){
     spiral(cx+gx,cy+gy,ew0*1.05,(isLeft?1:-1)*t/140);
     g.shadowBlur=0;return;
   }
-  // Свечение: несколько полупрозрачных слоёв вместо shadowBlur.
-  // shadowBlur на слабых телефонах в 2 раза снижает частоту кадров.
+  // Свечение рисуется отдельно в drawGlow(): shadowBlur на слабых телефонах в 2 раза снижает FPS.
   g.shadowBlur=0;
   var rr=Math.min(ew,eh)*s.r, pad=0;
-  if(glow){
-    var ga=g.globalAlpha, step=ew0*.035;
-    for(var i=4;i>=1;i--){
-      g.globalAlpha=ga*.09;
-      rrect(x-i*step,y-i*step,ew+2*i*step,eh+2*i*step,rr+i*step);g.fill();
-    }
-    g.globalAlpha=ga;pad=4*step;
-  }
   rrect(x,y,ew,eh,rr);g.fill();
   g.fillStyle='#000';
   // веки
@@ -517,10 +506,30 @@ function drawClock(alpha){
   g.shadowBlur=0;g.globalAlpha=1;
 }
 
+/* Свечение: уменьшаем готовый кадр в 8 раз и растягиваем обратно поверх.
+   При растягивании картинка сама размывается — получается мягкий ореол почти бесплатно. */
+var gc1=document.createElement('canvas'), gc2=document.createElement('canvas');
+var g1=gc1.getContext('2d'), g2=gc2.getContext('2d');
+function drawGlow(){
+  var w1=Math.max(1,Math.ceil(cv.width/4)), h1=Math.max(1,Math.ceil(cv.height/4));
+  var w2=Math.max(1,Math.ceil(w1/4)), h2=Math.max(1,Math.ceil(h1/4));
+  if(gc1.width!==w1||gc1.height!==h1){gc1.width=w1;gc1.height=h1;gc2.width=w2;gc2.height=h2;}
+  g1.drawImage(cv,0,0,w1,h1);
+  g2.clearRect(0,0,w2,h2);g2.drawImage(gc1,0,0,w2,h2);
+  g.save();
+  g.setTransform(1,0,0,1,0,0);
+  g.imageSmoothingEnabled=true;
+  g.globalCompositeOperation='lighter';
+  g.globalAlpha=.55;g.drawImage(gc2,0,0,cv.width,cv.height);
+  var sx=cv.width*.03, sy=cv.height*.05;               // второй, более широкий слой
+  g.globalAlpha=.35;g.drawImage(gc2,-sx,-sy,cv.width+2*sx,cv.height+2*sy);
+  g.restore();
+}
+
 function draw(t){
   g.fillStyle='#000';g.fillRect(0,0,W,H);
   var ca=clockUntil>t?Math.min(1,(clockUntil-t)/300):0;
-  if(ca>=1){drawClock(1);return;}
+  if(ca>=1){drawClock(1);if(glow)drawGlow();return;}
   var ew=Math.min(W*.27,H*.42), eh=ew*1.15, dist=ew*1.55;
   var cx=W/2, cy=H/2, bf=blinkFactor(t);
   g.globalAlpha=1-ca;
@@ -528,6 +537,7 @@ function draw(t){
   drawEye(cx+dist/2,cy,eyeR,false,ew,eh,bf,t);
   g.globalAlpha=1;
   if(ca>0)drawClock(ca);
+  if(glow)drawGlow();
   // Z-буквы
   for(var i=0;i<zs.length;i++){
     var z=zs[i], fs=ew*(.18+z.a*.3);
