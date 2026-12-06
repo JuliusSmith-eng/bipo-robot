@@ -729,6 +729,7 @@ var wakeAt=parseInt(store('bipoWakeAt')||'450',10);if(WAKE_OPTS.indexOf(wakeAt)<
 function wakeLabel(){return wakeAt<0?'выкл':(Math.floor(wakeAt/60)+':'+('0'+wakeAt%60).slice(-2));}
 function enterNight(silent){
   nightMode=true;store('bipoNight','1');
+  try{if(wl){wl.release();wl=null;}}catch(e){}
   face=null;parrotWaiting=false;zs=[];
   setEmo('asleep',0,false);
   if(NATIVE&&NATIVE.night)NATIVE.night(true,wakeAt);
@@ -947,6 +948,9 @@ function frame(){
 /* ---------- Экран, wake lock ---------- */
 var wl=null;
 function keepAwake(){
+  // В приложении экран держит Android (и отпускает ночью); блокировка из страницы
+  // мешала бы экрану гаснуть в ночном режиме. Нужна только в браузере.
+  if(window.BipoNative)return;
   try{
     if('wakeLock' in navigator){navigator.wakeLock.request('screen').then(function(l){wl=l;}).catch(function(){});}
   }catch(e){}
