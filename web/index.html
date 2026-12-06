@@ -70,9 +70,9 @@
     <button id="bSay">Скажи имя</button>
     <button id="bPitch">Тон голоса</button>
     <button id="bOwner">Имя хозяина</button>
-    <button id="bWords">Выученные слова</button>
+    <button id="bWords">Выученные фразы</button>
     <button id="bFace" class="native">Слежение за лицом: вкл</button>
-    <button id="bLimit">Лимит слов: 100</button>
+    <button id="bLimit">Лимит фраз: 100</button>
     <button id="bForget">Сбросить память</button>
     <button id="bAndroid" class="native">Настройки Android</button>
     <button id="bHome" class="native">Выбрать главный экран</button>
@@ -228,7 +228,7 @@ window.bipoNativeEvent=function(type,val){
   else if(type==='light'){onLight(parseFloat(val));}
   else if(type==='face'){onFace(val);}
   else if(type==='eyes'){eyesState=val;eyesStatus();}
-  else if(type==='clip'){try{onClip(JSON.parse(val));}catch(e){onClip(null);}}
+  else if(type==='said'){onSaid(val);}
   else if(type==='near'){onNear(val==='true');}
   else if(type==='power'){try{onPower(JSON.parse(val));}catch(e){}}
 };
@@ -608,93 +608,53 @@ document.getElementById('askOk').addEventListener('click',function(){
 });
 
 /* ---------- Попугай ----------
-   «Бип, повторяй» → Бипо говорит «говори!» и записывает следующее слово (запись в Android, Ears).
-   Слово сохраняется в памяти телефона и потом иногда звучит «роботским» голосом:
-   выше тон + металлический призвук (кольцевая модуляция) + фильтр маленького динамика.
-   Список слов (id, длина, сколько раз звучало) хранится в localStorage, сами записи — файлами. */
+   «Бип, повторяй» → Бипо говорит «говори!», распознаёт следующую фразу ЦЕЛИКОМ
+   (весь словарь модели, а не только команды) и повторяет её своим голосом.
+   Выученные фразы хранятся текстом в localStorage; Бипо иногда вспоминает их сам. */
 var PARROT_KEY='bipoParrot';
 var parrotLimit=parseInt(store('bipoParrotLimit')||'100',10)||100;
 var parrotWaiting=false;
-function parrotList(){try{return JSON.parse(store(PARROT_KEY)||'[]')||[];}catch(e){return [];}}
+function parrotList(){
+  try{return (JSON.parse(store(PARROT_KEY)||'[]')||[]).filter(function(w){return w&&w.text;});}
+  catch(e){return [];}
+}
 function parrotSave(l){store(PARROT_KEY,JSON.stringify(l));}
 function parrotListen(){
   if(!NATIVE||!NATIVE.parrotRecord){lastSay=0;say('не умею...');return;}
   parrotWaiting=true;
-  setEmo('curious',7000,true);gazeT.x=0;gazeT.y=0;nextSaccade=now()+7000;
+  setEmo('curious',8000,true);gazeT.x=0;gazeT.y=0;nextSaccade=now()+8000;
   lastSay=0;quietUntil=0;say('говори!');
-  soundUntil=Math.max(soundUntil,now()+8000);               // не пугаться своего ученика
+  soundUntil=Math.max(soundUntil,now()+9000);               // не пугаться того, кто учит
   if(!NATIVE.parrotRecord()){parrotWaiting=false;setEmo('sad',1500,true);}
 }
-function onClip(info){
+function onSaid(text){
   parrotWaiting=false;soundUntil=now()+300;
-  if(!info||!info.id){setEmo('sad',1500,true);lastSay=0;say('не услышал...');return;}
-  var l=parrotList();
-  l.push({id:info.id,ms:info.ms,at:Date.now(),uses:0});
+  text=String(text||'').replace(/\s+/g,' ').trim().slice(0,80);
+  if(!text){setEmo('sad',1500,true);lastSay=0;say('не понял...');return;}
+  var l=parrotList(), i, found=false;
+  for(i=0;i<l.length;i++)if(l[i].text===text){found=true;l[i].uses++;}
+  if(!found)l.push({text:text,at:Date.now(),uses:0});
   // лимит: забываем самое бесполезное — редко звучавшее и старое
   while(l.length>parrotLimit){
-    var worst=0, ws=1e18, i;
+    var worst=0, ws=1e18;
     for(i=0;i<l.length;i++){var sc=l[i].uses*7*86400000+l[i].at;if(sc<ws){ws=sc;worst=i;}}
-    NATIVE.deleteClip(l[worst].id);l.splice(worst,1);
+    l.splice(worst,1);
   }
   parrotSave(l);
   interact('play');MIND.did('parrot');
-  setEmo('happy',1500,false);
-  setTimeout(function(){playClip(info.id);},500);
+  setEmo('happy',1800,false);
+  lastSay=0;say(text);
 }
-// Сдвиг тона без «ускорения плёнки»: короткие кусочки (40 мс) звука читаются быстрее
-// (тон выше в pitch раз) и складываются внахлёст с плавными краями. tempo — скорость речи.
-function pitchShift(src,pitch,tempo){
-  var G=640, H=G/4, outLen=Math.floor(src.length/tempo), out=new Float32Array(outLen+G), win=new Float32Array(G), k, o;
-  for(k=0;k<G;k++)win[k]=.5-.5*Math.cos(2*Math.PI*k/G);
-  for(o=0;o<outLen;o+=H){
-    var start=o*tempo;
-    for(k=0;k<G;k++){
-      var pos=start+k*pitch, i0=Math.floor(pos);
-      if(i0+1>=src.length)break;
-      var fr=pos-i0;
-      out[o+k]+=(src[i0]*(1-fr)+src[i0+1]*fr)*win[k];
-    }
-  }
-  for(k=0;k<out.length;k++)out[k]*=.5;                       // 4 кусочка внахлёст с окном Ханна ≈ ×2
-  return out.subarray(0,outLen);
-}
-// Сыграть слово роботским голосом. Возвращает длительность в мс (0 — не получилось).
-function playClip(id){
-  if(!ac||muted||now()<quietUntil||!NATIVE||!NATIVE.clipData)return 0;
-  var b64=NATIVE.clipData(id);
-  if(!b64){parrotSave(parrotList().filter(function(x){return x.id!==id;}));return 0;}
-  var bin=atob(b64), n=bin.length>>1, raw=new Float32Array(n), i;
-  for(i=0;i<n;i++){var v=bin.charCodeAt(2*i)|(bin.charCodeAt(2*i+1)<<8);if(v>32767)v-=65536;raw[i]=v/32768;}
-  // Тон на октаву выше (немного случайно, чтобы не звучало одинаково), речь чуть быстрее.
-  var shifted=pitchShift(raw,1.9+Math.random()*.25,1.15);
-  var pk0=0;for(i=0;i<shifted.length;i++)pk0=Math.max(pk0,Math.abs(shifted[i]));
-  var norm=Math.min(8,.6/Math.max(pk0,1e-4));                     // тихую запись делаем громче
-  for(i=0;i<shifted.length;i++)shifted[i]*=norm;
-  var buf=ac.createBuffer(1,shifted.length,16000);buf.getChannelData(0).set(shifted);
-  var t0=ac.currentTime+.02, dur=shifted.length/16000;
-  // + лёгкий металлический призвук (короткое эхо) и полоса маленького динамика
-  var src=ac.createBufferSource();src.buffer=buf;
-  var hp=ac.createBiquadFilter();hp.type='highpass';hp.frequency.value=300;
-  var pk=ac.createBiquadFilter();pk.type='peaking';pk.frequency.value=2200;pk.Q.value=1.2;pk.gain.value=6;
-  var dl=ac.createDelay(.05);dl.delayTime.value=.006;          // 6 мс — «жестяной» оттенок
-  var fb=ac.createGain();fb.gain.value=.35;
-  var wet=ac.createGain();wet.gain.value=.45;
-  var boost=ac.createGain();boost.gain.value=1;
-  src.connect(hp);hp.connect(pk);pk.connect(boost);
-  pk.connect(dl);dl.connect(fb);fb.connect(dl);dl.connect(wet);wet.connect(boost);
-  boost.connect(master);
-  src.start(t0);
-  soundUntil=Math.max(soundUntil,now()+dur*1000+300);
-  if(NATIVE.muteEars)NATIVE.muteEars(Math.round(dur*1000)+400);  // не слушать самого себя
-  var l=parrotList();
-  for(i=0;i<l.length;i++)if(l[i].id===id){l[i].uses++;l[i].last=Date.now();}
+function sayWord(text){
+  var l=parrotList(), i;
+  for(i=0;i<l.length;i++)if(l[i].text===text){l[i].uses++;l[i].last=Date.now();}
   parrotSave(l);
-  return dur*1000;
+  lastSay=0;say(text);
 }
 function parrotRandom(){
-  var l=parrotList();if(!l.length)return false;
+  var l=parrotList();if(!l.length||muted||now()<quietUntil)return false;
   var c=l[Math.floor(Math.random()*l.length)];
-  if(!playClip(c.id))return false;
+  sayWord(c.text);
   setEmo(Math.random()<.5?'happy':'curious',1500,false);
   return true;
 }
@@ -702,21 +662,21 @@ function wordsPanel(){
   var box=document.getElementById('words'), l=parrotList();
   box.style.display='block';box.innerHTML='';
   var h=document.createElement('div');h.style.cssText='color:#22e6ff;margin-bottom:8px';
-  h.textContent=l.length?('Слов: '+l.length+' из '+parrotLimit+'. Нажми ▶, чтобы послушать.'):'Пока ни одного слова. Скажи: «Бип, повторяй».';
+  h.textContent=l.length?('Фраз: '+l.length+' из '+parrotLimit+'. Нажми, чтобы Бипо сказал.'):'Пока ни одной фразы. Скажи: «Бип, повторяй».';
   box.appendChild(h);
   var g=document.createElement('div');g.className='grid';box.appendChild(g);
   l.slice().reverse().forEach(function(w,i){
     var b=document.createElement('button');
-    b.textContent='▶ №'+(l.length-i)+' · '+(w.ms/1000).toFixed(1)+' с · звучало '+w.uses;
-    b.addEventListener('click',function(){initAudio();playClip(w.id);});
+    b.textContent='▶ '+w.text+' · звучало '+w.uses;
+    b.addEventListener('click',function(){sayWord(w.text);});
     var x=document.createElement('button');x.textContent='✕';
-    x.addEventListener('click',function(){NATIVE.deleteClip(w.id);parrotSave(parrotList().filter(function(o){return o.id!==w.id;}));wordsPanel();});
+    x.addEventListener('click',function(){parrotSave(parrotList().filter(function(o){return o.text!==w.text;}));wordsPanel();});
     g.appendChild(b);g.appendChild(x);
   });
   if(l.length){
-    var c=document.createElement('button');c.textContent='Забыть все слова';
-    c.addEventListener('click',function(){if(!confirm('Бипо забудет все выученные слова. Точно?'))return;
-      NATIVE.clearClips();parrotSave([]);wordsPanel();});
+    var c=document.createElement('button');c.textContent='Забыть все фразы';
+    c.addEventListener('click',function(){if(!confirm('Бипо забудет все выученные фразы. Точно?'))return;
+      parrotSave([]);wordsPanel();});
     g.appendChild(c);
   }
 }
@@ -1039,7 +999,7 @@ faceLabel();
 bF.addEventListener('click',function(){faceTrack=!faceTrack;store('bipoFaceTrack',faceTrack?'1':'0');faceLabel();syncEyes();
   if(!faceTrack)face=null;});
 var bL=document.getElementById('bLimit');
-function limitLabel(){bL.textContent='Лимит слов: '+parrotLimit;}
+function limitLabel(){bL.textContent='Лимит фраз: '+parrotLimit;}
 limitLabel();
 bL.addEventListener('click',function(){
   var o=[25,50,100,200];parrotLimit=o[(o.indexOf(parrotLimit)+1)%o.length];

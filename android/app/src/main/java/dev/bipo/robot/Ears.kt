@@ -10,8 +10,6 @@ import org.vosk.Model
 import org.vosk.Recognizer
 import org.vosk.android.StorageService
 import java.io.File
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import kotlin.math.sqrt
 
 /**
@@ -22,10 +20,11 @@ import kotlin.math.sqrt
  * Android 8 lets only one app part use the microphone at a time,
  * so the web page does not open the microphone itself: it gets the loudness from here.
  *
- *  - "parrot": records one short word and saves it (filesDir/parrot/<id>.pcm, 16 kHz mono 16-bit).
+ *  - "parrot": the next thing somebody says is recognized as free text (the whole
+ *    dictionary of the model, not only commands), so Bipo can repeat it with its own voice.
  *
  * Events go to [onEvent]: ("ears", "loading|ready|error ..."), ("level", "0.0123"), ("heard", "привет"),
- * ("clip", "{\"id\":\"170...\",\"ms\":800}" or "{}" if nothing was said).
+ * ("said", "любой текст" or "" if nothing was understood).
  */
 class Ears(private val context: Context, private val onEvent: (String, String) -> Unit) {
 
@@ -34,20 +33,19 @@ class Ears(private val context: Context, private val onEvent: (String, String) -
     @Volatile private var running = false
     @Volatile var muteUntil = 0L                     // ignore sound while Bipo speaks
 
-    // ---- Parrot: one recording at a time ----
+    // ---- Parrot: listen to one phrase with the full dictionary ----
     private class Clip {
         val started = System.currentTimeMillis()
-        val chunks = ArrayList<ShortArray>()
         var speaking = false
         var lastLoud = 0L
-        var lastLoudIdx = 0
+        val text = StringBuilder()
     }
     @Volatile private var clipRequest = false
     private var clip: Clip? = null
     private val clipPreroll = ArrayDeque<ShortArray>()
-    val clipDir: File get() = File(context.filesDir, "parrot").apply { mkdirs() }
+    private var freeRecognizer: Recognizer? = null      // no phrase list: understands any words
 
-    /** Record the next word somebody says (waits up to ~6 s, records up to ~2 s). */
+    /** Understand the next phrase somebody says (waits up to ~6 s, listens up to ~4 s). */
     fun recordClip() { clipRequest = true }
 
     fun start() {
@@ -64,42 +62,38 @@ class Ears(private val context: Context, private val onEvent: (String, String) -
         grammar = json
     }
 
-    /** One 100 ms piece of the parrot recording. */
-    private fun recordStep(c: Clip, chunk: ShortArray, now: Long, loud: Boolean, rate: Int) {
+    /** One 100 ms piece of the parrot phrase. */
+    private fun recordStep(c: Clip, chunk: ShortArray, now: Long, loud: Boolean, m: Model) {
+        val r = freeRecognizer ?: Recognizer(m, 16000f).also { freeRecognizer = it }
         if (!c.speaking) {
-            // Waiting for the word to start; keep 0.2 s before it.
+            // Waiting for the phrase to start; keep 0.2 s before it.
             clipPreroll.addLast(chunk)
             if (clipPreroll.size > 2) clipPreroll.removeFirst()
             if (loud) {
                 c.speaking = true
-                c.chunks.addAll(clipPreroll)
                 c.lastLoud = now
-                c.lastLoudIdx = c.chunks.size - 1
+                r.reset()
+                for (p in clipPreroll) if (r.acceptWaveForm(p, p.size)) addText(c, r.result)
+                clipPreroll.clear()
             } else if (now - c.started > 6000) {
                 clip = null
-                onEvent("clip", "{}")                       // nobody said anything
+                onEvent("said", "")                          // nobody said anything
             }
             return
         }
-        c.chunks.add(chunk)
-        if (loud) { c.lastLoud = now; c.lastLoudIdx = c.chunks.size - 1 }
-        val ms = c.chunks.sumOf { it.size } * 1000 / rate
-        if (now - c.lastLoud > 500 || ms >= 2200) {
+        if (loud) c.lastLoud = now
+        if (r.acceptWaveForm(chunk, chunk.size)) addText(c, r.result)
+        if (now - c.lastLoud > 700 || now - c.started > 10000) {
+            addText(c, r.finalResult)
+            r.reset()
             clip = null
-            saveClip(c, rate)
+            onEvent("said", c.text.toString().trim())
         }
     }
 
-    /** Cut the silence at the end and save as raw 16-bit PCM. */
-    private fun saveClip(c: Clip, rate: Int) {
-        val keep = c.chunks.subList(0, minOf(c.chunks.size, c.lastLoudIdx + 2))
-        val samples = keep.sumOf { it.size }
-        if (samples < rate * 3 / 10) { onEvent("clip", "{}"); return }   // shorter than 0.3 s
-        val bytes = ByteBuffer.allocate(samples * 2).order(ByteOrder.LITTLE_ENDIAN)
-        for (part in keep) for (v in part) bytes.putShort(v)
-        val id = System.currentTimeMillis().toString()
-        File(clipDir, "$id.pcm").writeBytes(bytes.array())
-        onEvent("clip", "{\"id\":\"$id\",\"ms\":${samples * 1000 / rate}}")
+    private fun addText(c: Clip, json: String) {
+        val t = JSONObject(json).optString("text")
+        if (t.isNotBlank()) c.text.append(t).append(' ')
     }
 
     private fun emit(json: String) {
@@ -135,6 +129,8 @@ class Ears(private val context: Context, private val onEvent: (String, String) -
             var noiseFloor = 0.005
             var active = false
             var lastLoud = 0L
+            // Old versions kept audio recordings of words; now only text is kept.
+            File(context.filesDir, "parrot").deleteRecursively()
             rec.startRecording()
             onEvent("ears", "ready")
             try {
@@ -161,7 +157,7 @@ class Ears(private val context: Context, private val onEvent: (String, String) -
                     if (clipRequest) { clipRequest = false; clip = Clip(); clipPreroll.clear(); active = false; recognizer?.reset() }
                     val c = clip
                     if (c != null) {
-                        if (now >= muteUntil) recordStep(c, buf.copyOf(n), now, loud, rate)
+                        if (now >= muteUntil) recordStep(c, buf.copyOf(n), now, loud, m)
                         continue
                     }
 
@@ -198,6 +194,7 @@ class Ears(private val context: Context, private val onEvent: (String, String) -
                 rec.stop()
                 rec.release()
                 recognizer?.close()
+                freeRecognizer?.close()
                 running = false
             }
         }, "bipo-ears").start()

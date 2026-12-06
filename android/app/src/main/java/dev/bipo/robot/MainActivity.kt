@@ -186,30 +186,12 @@ class MainActivity : Activity() {
         }
 
         // ---- Parrot ----
-        /** Record the next word (result comes as the "clip" event). */
+        /** Understand the next phrase (result comes as the "said" event). */
         @JavascriptInterface
         fun parrotRecord(): Boolean {
             if (!hasMic()) return false
             ears.recordClip()
             return true
-        }
-
-        /** A saved word as base64 of raw 16 kHz 16-bit PCM, or "" if it is gone. */
-        @JavascriptInterface
-        fun clipData(id: String): String {
-            if (!id.matches(Regex("[0-9]{1,20}"))) return ""
-            val f = java.io.File(ears.clipDir, "$id.pcm")
-            return if (f.exists()) android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP) else ""
-        }
-
-        @JavascriptInterface
-        fun deleteClip(id: String) {
-            if (id.matches(Regex("[0-9]{1,20}"))) java.io.File(ears.clipDir, "$id.pcm").delete()
-        }
-
-        @JavascriptInterface
-        fun clearClips() {
-            ears.clipDir.listFiles()?.forEach { it.delete() }
         }
 
         /** Ears ignore sound for [ms] (Bipo plays something itself). */
