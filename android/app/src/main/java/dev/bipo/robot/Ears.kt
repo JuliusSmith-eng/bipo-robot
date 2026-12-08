@@ -50,6 +50,20 @@ class Ears(private val context: Context, private val onEvent: (String, String) -
     private var freeRecognizer: Recognizer? = null      // no phrase list: understands any words
     private val beat = Beat()
 
+    // ---- Debug recording (see MainActivity.debugRecord) ----
+    @Volatile private var debugFile: File? = null
+    @Volatile private var debugSamples = 0
+    @Volatile private var source = MediaRecorder.AudioSource.VOICE_RECOGNITION
+
+    fun debugRecord(seconds: Int, file: File) { debugSamples = seconds * 16000; debugFile = file }
+
+    /** Microphone mode; a change restarts the microphone. */
+    fun setSource(s: Int) {
+        if (s == source) return
+        source = s
+        if (running) { stop(); start() }
+    }
+
     /** Understand the next phrase somebody says (waits up to ~6 s, listens up to ~4 s). */
     fun recordClip() { clipRequest = true }
 
@@ -135,7 +149,7 @@ class Ears(private val context: Context, private val onEvent: (String, String) -
             // After stop() the previous loop may need a moment to release the microphone.
             var rec: AudioRecord? = null
             for (attempt in 1..10) {
-                val r = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate,
+                val r = AudioRecord(source, rate,
                     AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, rate))
                 if (r.state == AudioRecord.STATE_INITIALIZED) { rec = r; break }
                 r.release()
@@ -160,12 +174,27 @@ class Ears(private val context: Context, private val onEvent: (String, String) -
             // Old versions kept audio recordings of words; now only text is kept.
             File(context.filesDir, "parrot").deleteRecursively()
             beat.reset()
+            var debugOut: java.io.OutputStream? = null
+            var debugLeft = 0
             rec.startRecording()
             onEvent("ears", "ready")
             try {
                 while (running && generation == myGen) {
                     val n = rec.read(buf, 0, buf.size)
                     if (n <= 0) continue
+
+                    if (generation == myGen) debugFile?.let { f ->       // not an old loop after a restart
+                        debugFile = null
+                        debugOut?.close()
+                        debugOut = java.io.BufferedOutputStream(java.io.FileOutputStream(f)); debugLeft = debugSamples
+                    }
+                    debugOut?.let { out ->
+                        val m = minOf(n, debugLeft)
+                        val bytes = ByteArray(m * 2)
+                        for (i in 0 until m) { bytes[2 * i] = buf[i].toInt().toByte(); bytes[2 * i + 1] = (buf[i].toInt() shr 8).toByte() }
+                        out.write(bytes); debugLeft -= m
+                        if (debugLeft <= 0) { out.close(); debugOut = null; onEvent("debugrec", "done") }
+                    }
 
                     // Loudness for reactions ("loud noise -> scared").
                     var sum = 0.0
@@ -224,6 +253,7 @@ class Ears(private val context: Context, private val onEvent: (String, String) -
             } catch (e: Exception) {
                 onEvent("ears", "error " + e.message)
             } finally {
+                debugOut?.close()
                 rec.stop()
                 rec.release()
                 recognizer?.close()

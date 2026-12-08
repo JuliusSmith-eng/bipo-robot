@@ -267,6 +267,22 @@ class MainActivity : Activity() {
             return true
         }
 
+        /**
+         * Debug builds only, called from a computer over ADB/devtools to tune the beat
+         * detector: record [seconds] of what the microphone hears into files/debug-[name].pcm
+         * (16 kHz mono, 16 bit) using microphone mode [source] ("voice" or "mic").
+         * Never called by the face; release builds refuse.
+         */
+        @JavascriptInterface
+        fun debugRecord(seconds: Int, name: String, source: String): Boolean {
+            if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0) return false
+            if (!hasMic() || !name.matches(Regex("[a-z0-9-]{1,20}"))) return false
+            ears.setSource(if (source == "mic") android.media.MediaRecorder.AudioSource.MIC
+                           else android.media.MediaRecorder.AudioSource.VOICE_RECOGNITION)
+            ears.debugRecord(seconds.coerceIn(1, 60), java.io.File(filesDir, "debug-$name.pcm"))
+            return true
+        }
+
         /** Ears ignore sound for [ms] (Bipo plays something itself). */
         @JavascriptInterface
         fun muteEars(ms: Int) {
