@@ -8,8 +8,9 @@ import kotlin.math.max
  * Hears music and finds its beat, so Bipo can dance in time.
  *
  * Works on the same 16 kHz microphone stream as speech recognition, cheaply:
- *  1. every 10 ms: loudness of the whole sound and of the bass (kick drum);
- *     a sudden rise of loudness is an "onset" (a hit, a note);
+ *  1. every 10 ms: the spectrum of the last 32 ms (FFT); how much louder each pitch got
+ *     since the last frame is the "onset" ("spectral flux"). Drums, but also new notes
+ *     and chords give onsets, even when the total loudness hardly changes;
  *  2. every 0.5 s: look for a repeating pattern in the last 5 s of onsets
  *     (autocorrelation). Music repeats at a steady tempo, speech and noise do not;
  *  3. a strong pattern, or a weaker one with the same tempo for 4 s, is music
@@ -26,9 +27,22 @@ class Beat {
     private val loud = BooleanArray(size)
     private var pos = 0                         // next write index
     private var filled = 0
-    private var lowY = 0.0                      // bass filter state
-    private var prevFull = 0.0
-    private var prevLow = 0.0
+    // FFT: 512 samples (32 ms), new frame every 160 samples
+    private val fftN = 512
+    private val bins = 200                      // 31 Hz .. 6.2 kHz
+    private val ring = FloatArray(fftN)
+    private val window = FloatArray(fftN) { (0.5 - 0.5 * Math.cos(2 * Math.PI * it / fftN)).toFloat() }
+    private val re = DoubleArray(fftN)
+    private val im = DoubleArray(fftN)
+    private val cosT = DoubleArray(fftN / 2) { Math.cos(2 * Math.PI * it / fftN) }
+    private val sinT = DoubleArray(fftN / 2) { -Math.sin(2 * Math.PI * it / fftN) }
+    private val rev = IntArray(fftN).also { r ->
+        val bitsN = Integer.numberOfTrailingZeros(fftN)
+        for (i in 0 until fftN) r[i] = Integer.reverse(i) ushr (32 - bitsN)
+    }
+    private val mag = DoubleArray(bins)
+    private val prevMag = DoubleArray(bins)
+    private var havePrev = false
     private var hopBuf = ShortArray(hop)
     private var hopN = 0
     private var framesSinceCheck = 0
@@ -53,6 +67,7 @@ class Beat {
 
     fun reset() {
         java.util.Arrays.fill(onset, 0f); java.util.Arrays.fill(loud, false)
+        java.util.Arrays.fill(ring, 0f); havePrev = false
         pos = 0; filled = 0; hopN = 0; framesSinceCheck = 0
         hits = 0; misses = 0; music = false; lag = 0; recentN = 0; recentPos = 0
     }
@@ -75,24 +90,51 @@ class Beat {
 
     private fun frame() {
         var e = 0.0
-        var el = 0.0
+        System.arraycopy(ring, hop, ring, 0, fftN - hop)
         for (i in 0 until hop) {
             val x = hopBuf[i] / 32768.0
             e += x * x
-            lowY += 0.06 * (x - lowY)               // ~150 Hz low-pass: bass and kick drum
-            el += lowY * lowY
+            ring[fftN - hop + i] = x.toFloat()
         }
-        e /= hop; el /= hop
-        val lf = ln(e + 1e-9)
-        val ll = ln(el + 1e-9)
-        val o = max(0.0, lf - prevFull) + max(0.0, ll - prevLow)
-        prevFull = lf; prevLow = ll
+        e /= hop
+        fft()
+        var o = 0.0
+        for (k in 0 until bins) {
+            val a = re[k + 1]; val b = im[k + 1]
+            mag[k] = ln(1.0 + 1000.0 * Math.sqrt(a * a + b * b))
+            if (havePrev) o += max(0.0, mag[k] - prevMag[k])
+            prevMag[k] = mag[k]
+        }
+        havePrev = true
         val isLoud = e > floor * 4 && e > 3e-7
         if (!isLoud) floor = floor * 0.99 + e * 0.01
         onset[pos] = o.toFloat()
         loud[pos] = isLoud
         pos = (pos + 1) % size
         if (filled < size) filled++
+    }
+
+    /** In-place radix-2 FFT of the windowed ring buffer into [re], [im]. */
+    private fun fft() {
+        for (i in 0 until fftN) { re[rev[i]] = (ring[i] * window[i]).toDouble(); im[rev[i]] = 0.0 }
+        var len = 2
+        while (len <= fftN) {
+            val half = len / 2
+            val step = fftN / len
+            var i = 0
+            while (i < fftN) {
+                for (j in 0 until half) {
+                    val c = cosT[j * step]; val sn = sinT[j * step]
+                    val a = i + j; val b = a + half
+                    val tr = re[b] * c - im[b] * sn
+                    val ti = re[b] * sn + im[b] * c
+                    re[b] = re[a] - tr; im[b] = im[a] - ti
+                    re[a] += tr; im[a] += ti
+                }
+                i += len
+            }
+            len *= 2
+        }
     }
 
     /** i = 0 is the newest frame. */
@@ -140,7 +182,7 @@ class Beat {
         }
         strength = bestR
         info = String.format(java.util.Locale.US, "%.2f,%.0f,%d", bestR, 6000.0 / max(1, bestLag), loudCount * 100 / m)
-        // Drums give 0.7..1.0, speech at most 0.35, noise 0.2.
+        // Drums and melodies give 0.7..1.0, speech at most 0.35, noise 0.2.
         // Real songs without loud drums give only 0.2..0.45, but their tempo stays the same
         // check after check, while for speech and noise it jumps around. Tuned on a log of
         // real music, speech and silence recorded by the phone (no false dances in it).
