@@ -10,8 +10,10 @@ android {
         applicationId = "dev.bipo.robot"
         minSdk = 26          // Android 8.0+
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        // CI sets these: the code grows with every build (so updates always install),
+        // the name comes from the release tag (v0.2.0 -> 0.2.0).
+        versionCode = System.getenv("BIPO_VERSION_CODE")?.toIntOrNull() ?: 1
+        versionName = System.getenv("BIPO_VERSION_NAME") ?: "0.1.0-dev"
         // Phones only (ARM). x86/mips libraries would add ~20 MB for nothing.
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")

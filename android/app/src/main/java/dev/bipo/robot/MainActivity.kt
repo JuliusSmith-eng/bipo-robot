@@ -284,7 +284,7 @@ class MainActivity : Activity() {
             .put("tts", ttsStatus)
             .put("engine", tts?.defaultEngine ?: "")
             .put("mic", hasMic())
-            .put("version", BuildConfigVersion.NAME)
+            .put("version", appVersion())
             .toString()
 
         @JavascriptInterface
@@ -362,10 +362,9 @@ class MainActivity : Activity() {
 
 }
 
+/** Version shown in the menu (set by CI from the release tag). */
+private fun android.content.Context.appVersion(): String =
+    try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
+
 /** Running Bipo screens (normally exactly one). */
 private val live = mutableSetOf<MainActivity>()
-
-/** App version for the settings menu (kept here to avoid enabling BuildConfig). */
-object BuildConfigVersion {
-    const val NAME = "0.1.0"
-}

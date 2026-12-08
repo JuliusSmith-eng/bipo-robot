@@ -5,9 +5,16 @@ on:
   pull_request:
   workflow_dispatch:
 
+# A tag like v0.2.0 also builds a signed release APK and attaches it to a GitHub Release.
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # Grows with every run, so a newer APK always installs over an older one.
+      BIPO_VERSION_CODE: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
 
@@ -61,6 +68,14 @@ jobs:
           echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/bipo.jks"
           echo "BIPO_KEYSTORE_FILE=$RUNNER_TEMP/bipo.jks" >> "$GITHUB_ENV"
 
+      - name: Set version name
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "BIPO_VERSION_NAME=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          else
+            echo "BIPO_VERSION_NAME=0.1.0-dev.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+          fi
+
       - name: Build debug APK
         env:
           BIPO_KEYSTORE_PASSWORD: ${{ secrets.BIPO_KEYSTORE_PASSWORD }}
@@ -71,3 +86,44 @@ jobs:
         with:
           name: bipo-debug-apk
           path: android/app/build/outputs/apk/debug/*.apk
+
+      # ---- Release: tags v* only (manual runs build it but do not publish) ----
+
+      # Manual runs (Actions -> Run workflow) build it too, to test it without publishing.
+      - name: Build release APK
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        env:
+          BIPO_KEYSTORE_PASSWORD: ${{ secrets.BIPO_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$BIPO_KEYSTORE_FILE" ]; then
+            echo "::error::No signing key in secrets: a release must be signed with the Bipo key."
+            exit 1
+          fi
+          gradle -p android assembleRelease --stacktrace
+          mkdir -p dist
+          cp android/app/build/outputs/apk/release/app-release.apk "dist/bipo-${BIPO_VERSION_NAME}.apk"
+          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
+
+      - name: Upload release APK
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: bipo-release-apk
+          path: dist/*
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prerelease=""
+          [[ "$GITHUB_REF_NAME" == *-* ]] && prerelease="--prerelease"
+          cat > notes.md <<EOF
+          Download **bipo-${BIPO_VERSION_NAME}.apk** on the phone and open it.
+          How to install, step by step: [docs/install.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/docs/install.md)
+
+          Скачайте **bipo-${BIPO_VERSION_NAME}.apk** на телефон и откройте его.
+          Пошаговая установка: [docs/install.ru.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/docs/install.ru.md)
+          EOF
+          gh release create "$GITHUB_REF_NAME" dist/* --title "Bipo $GITHUB_REF_NAME" \
+            --notes-file notes.md --generate-notes $prerelease
