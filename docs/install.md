@@ -76,6 +76,13 @@ For 10 seconds after the name it listens to commands without the name.
 
 Touch works too: tap — happy, hold a finger — purrs, shake — dizzy.
 
+**Music.** Play music with a beat nearby: after 5–6 seconds Bipo dances in time. While music
+plays it does not listen to voice commands. Tap the screen 4 times quickly to stop the dance
+for 2 minutes.
+
+**Loud sound.** On a clap or a loud noise Bipo startles, looks around and searches for a face
+with the camera. A phone has one microphone, so Bipo cannot tell where a sound came from.
+
 ## Night and exit
 
 - **Night mode:** say «спокойной ночи» or ⚙ → «Ночной режим». The screen goes dark,
