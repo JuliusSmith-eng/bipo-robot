@@ -24,7 +24,7 @@ class Beat {
     private val hop = 160                       // 10 ms at 16 kHz
     private val size = 500                      // 5 s of onsets
     private val onset = FloatArray(size)
-    private val loud = BooleanArray(size)
+    private val energy = FloatArray(size)       // loudness of each 10 ms frame
     private var pos = 0                         // next write index
     private var filled = 0
     // FFT: 512 samples (32 ms), new frame every 160 samples
@@ -46,7 +46,6 @@ class Beat {
     private var hopBuf = ShortArray(hop)
     private var hopN = 0
     private var framesSinceCheck = 0
-    private var floor = 1e-5                    // quiet-room energy
 
     private var hits = 0                        // checks in a row that look like music
     private var misses = 0
@@ -57,7 +56,7 @@ class Beat {
     private var recentPos = 0
     private var recentN = 0
 
-    /** Last check for debugging, "periodicity,bpm,loud%"; the reader sets it back to null. */
+    /** Last check for debugging, "periodicity,bpm,level x 10000"; the reader sets it back to null. */
     @Volatile var info: String? = null
 
     /** Last estimate, for debugging: periodicity 0..1. */
@@ -65,7 +64,7 @@ class Beat {
         private set
 
     fun reset() {
-        java.util.Arrays.fill(onset, 0f); java.util.Arrays.fill(loud, false)
+        java.util.Arrays.fill(onset, 0f); java.util.Arrays.fill(energy, 0f)
         java.util.Arrays.fill(ring, 0f); havePrev = false
         pos = 0; filled = 0; hopN = 0; framesSinceCheck = 0
         hits = 0; misses = 0; music = false; lag = 0; recentN = 0; recentPos = 0
@@ -105,10 +104,8 @@ class Beat {
             prevMag[k] = mag[k]
         }
         havePrev = true
-        val isLoud = e > floor * 4 && e > 3e-7
-        if (!isLoud) floor = floor * 0.99 + e * 0.01
         onset[pos] = o.toFloat()
-        loud[pos] = isLoud
+        energy[pos] = e.toFloat()
         pos = (pos + 1) % size
         if (filled < size) filled++
     }
@@ -142,12 +139,13 @@ class Beat {
     private fun check(): String? {
         if (filled < 300) return null              // need 3 s of sound first
         val n = filled
-        // Something must be playing: at least 3% of the last 4 s above the room noise.
-        // (Far from the phone, drums are quiet between hits, so more is not required.)
+        // Something must be playing: the last 4 s louder than a quiet room.
+        // (A level that adapts to the room does not work: steady music becomes "the room".)
         val m = 400.coerceAtMost(n)
-        var loudCount = 0
-        for (i in 0 until m) if (loud[(pos - 1 - i + size * 2) % size]) loudCount++
-        val sounding = loudCount >= 0.03 * m
+        var es = 0.0
+        for (i in 0 until m) es += energy[(pos - 1 - i + size * 2) % size]
+        val level = Math.sqrt(es / m)
+        val sounding = level > MIN_LEVEL
 
         // Only sharp hits count: subtract the local average (0.25 s), so slow swells
         // of sound are not taken for beats. Then remove the overall average.
@@ -180,20 +178,21 @@ class Beat {
             if (score > bestScore) { bestScore = score; bestLag = l; bestR = r }
         }
         strength = bestR
-        info = String.format(java.util.Locale.US, "%.2f,%.0f,%d", bestR, 6000.0 / max(1, bestLag), loudCount * 100 / m)
-        // Drums and melodies give 0.7..1.0, speech at most 0.35, noise 0.2.
-        // Quiet songs heard from across the room give only 0.1..0.45, but their tempo stays
-        // the same check after check, while for speech and noise it jumps around. Tuned on
-        // logs of real songs, speech and silence heard by the phone (no false dances).
+        info = String.format(java.util.Locale.US, "%.2f,%.0f,%.0f", bestR, 6000.0 / max(1, bestLag), level * 10000)
+        // Drums and melodies give 0.7..1.0, speech at most 0.35, a quiet room about 0.1.
+        // A song from a small speaker across the room gives only 0.3..0.5, but its tempo
+        // stays the same check after check (or jumps between related tempos like 85 and
+        // 125 = counting in 2 or in 3), while for speech and noise it jumps around.
+        // Tuned on a phone recording of a real song plus logs of speech and silence.
         recent[recentPos] = bestLag; recentPos = (recentPos + 1) % recent.size
         if (recentN < recent.size) recentN++
         val musicLike = if (music) {
             // already dancing: keep going while the same tempo is still there
-            sounding && bestR > 0.08 && near(lag, 8) >= 5
+            sounding && bestR > 0.15 && near(lag, 8) >= 5
         } else {
             // Each check looks at 5 s, so even speech can keep one "tempo" for a few seconds;
             // the same tempo for 8 s (longer than the window) is music.
-            sounding && (bestR > 0.45 || (bestR > 0.08 && recentN == recent.size &&
+            sounding && (bestR > 0.45 || (bestR > 0.25 && recentN == recent.size &&
                 near(bestLag, 16) >= 12))
         }
         if (musicLike) {
@@ -215,14 +214,26 @@ class Beat {
         return String.format(java.util.Locale.US, "%.1f,%d,%.2f", 6000.0 / lag, msToNext, bestR)
     }
 
-    /** How many of the last [count] tempo estimates are within 20 ms of [l]. */
+    /** How many of the last [count] tempo estimates belong to the same rhythm as [l]. */
     private fun near(l: Int, count: Int): Int {
         var c = 0
         for (j in 1..minOf(count, recentN)) {
-            val p = recent[(recentPos - j + recent.size) % recent.size]
-            if (kotlin.math.abs(p - l) <= 2) c++
+            if (sameRhythm(recent[(recentPos - j + recent.size) % recent.size], l)) c++
         }
         return c
+    }
+
+    /** Same period, or double / half / 3:2 of it (one song counted differently). */
+    private fun sameRhythm(a: Int, b: Int): Boolean {
+        for (k in RELATED) if (kotlin.math.abs(a - b * k) <= maxOf(2.0, 0.04 * a)) return true
+        return false
+    }
+
+    private companion object {
+        val RELATED = doubleArrayOf(1.0, 2.0, 0.5, 1.5, 1 / 1.5)
+        /** Average loudness (RMS) below this is a quiet room. Music from a small speaker
+         *  across the room measured 0.002..0.005. */
+        const val MIN_LEVEL = 0.001
     }
 
     /** Music starts after 3 good checks in a row (1.5 s) and stops after 4 bad ones (2 s). */
