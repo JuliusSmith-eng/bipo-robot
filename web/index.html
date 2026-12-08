@@ -233,6 +233,7 @@ window.bipoNativeEvent=function(type,val){
   else if(type==='morning'){exitNight(true);}
   else if(type==='eyes'){eyesState=val;eyesStatus();}
   else if(type==='said'){onSaid(val);}
+  else if(type==='music'){onMusic(val);}
   else if(type==='near'){onNear(val==='true');}
   else if(type==='power'){try{onPower(JSON.parse(val));}catch(e){}}
 };
@@ -318,6 +319,7 @@ function up(e){
   taps=taps.filter(function(x){return t-x<1800;});
   interact('tap');
   if(taps.length>=6){taps=[];setEmo('angry',2500);}
+  else if(taps.length>=4&&music.on){taps=[];musicStop(true);}
   else if(taps.length>=4){setEmo('surprised',900);}
   else if(MIND.level()>=3&&Math.random()<.2)setEmo('love',1600);   // старый друг — чаще нежничает
   else{setEmo('happy',1600);}
@@ -396,7 +398,7 @@ function micLevel(){
 function micUpdate(dt){
   if(!micOk)return;
   var t=now();
-  if(t<soundUntil){talkMs=0;return;}            // не реагируем на свои же звуки
+  if(t<soundUntil||music.on){talkMs=0;return;}  // не реагируем на свои звуки и на музыку
   var lv=micLevel();
   if(lv<baseline*2)baseline=baseline*.98+lv*.02;
   baseline=Math.max(baseline,.004);
@@ -404,6 +406,7 @@ function micUpdate(dt){
   if(lv>Math.max(.12,baseline*5)){
     micCool=t+2500;talkMs=0;touchLife();
     if(emo==='asleep'||emo==='sleepy')wake();else setEmo('surprised',1300,true,'curious');
+    lookAround();
     return;
   }
   if(lv>Math.max(.025,baseline*2.5)){talkMs+=dt;}else{talkMs=Math.max(0,talkMs-dt*.5);}
@@ -495,6 +498,78 @@ function dance(){
     },i*380);
   })(i);
 }
+/* ---------- Музыка: танец в такт ----------
+   Ears.kt/Beat.kt слышат музыку и присылают темп и время до следующего удара.
+   Бипо сам отсчитывает удары и подстраивается под новые данные каждые полсекунды.
+   Во время музыки он не пищит (иначе услышит сам себя) и не распознаёт команды.
+   Постучать по экрану 4 раза подряд — «хватит», 2 минуты не танцует. */
+var music={on:false,period:500,next:0,n:0,since:0,msg:0}, bob=0, musicPauseUntil=0;
+var BEAT_LAG=120;   // звук доходит до микрофона, обрабатывается и рисуется с задержкой (мс)
+function onMusic(v){
+  var t=now();
+  if(v==='off'){musicStop(false);return;}
+  var p=v.split(','), bpm=parseFloat(p[0]), ms=parseFloat(p[1]);
+  if(!(bpm>0))return;
+  var per=60000/bpm, pred=t+ms-BEAT_LAG;
+  music.msg=t;
+  if(!music.on){
+    if(nightMode||t<musicPauseUntil||parrotWaiting)return;
+    music.period=per;music.next=pred;musicStart();return;
+  }
+  // мягко подтягиваем свой отсчёт к услышанному
+  var d=pred-music.next;
+  d-=Math.round(d/per)*per;
+  music.next+=d*.5;music.period+=(per-music.period)*.5;
+}
+function musicStart(){
+  music.on=true;music.since=now();music.n=0;
+  touchLife();interact('play');
+  if(emo==='asleep'){setEmo('surprised',700,false,'happy');}
+  else setEmo('happy',1500,false);
+  setStatus('Уши: слышу музыку!');
+  if(Math.random()<.5){lastSay=0;say(Math.random()<.5?'музыка!':'танцуем!');}
+}
+function musicStop(byUser){
+  if(!music.on)return;
+  music.on=false;dancing=0;bob=0;
+  if(byUser){musicPauseUntil=now()+120000;setEmo('sad',1500,false);}
+  else{setEmo('happy',1500,false);if(now()-music.since>15000&&Math.random()<.5){lastSay=0;say('ещё!');}}
+  setStatus('Уши: слушаю');
+}
+function musicUpdate(dt){
+  var t=now();
+  if(!music.on){bob=0;return;}
+  if(nightMode||t-music.msg>3000){musicStop(false);return;}     // данные перестали приходить
+  if(t-music.next>music.period)music.next=t;                     // долго не рисовали кадры
+  while(t>=music.next){onBeat();music.next+=music.period;}
+  dancing=t+700;                                                  // взгляд занят танцем
+  bob*=Math.exp(-dt/140);
+}
+function onBeat(){
+  var t=now(), i=music.n++;
+  touchLife();bob=1;
+  var half=music.period<400?Math.floor(i/2):i;                    // быстрая музыка: качаемся через удар
+  gazeT.x=(half%2?.7:-.7);gazeT.y=(i%4<2?-.25:.1);
+  if(i%16===15)setEmo('love',music.period*3,false,'happy');
+  else if(emo!=='love'){if(emo!=='happy')setEmo('happy',0,false);emoUntil=t+1500;emoNext='neutral';}
+  if(i%8===7)blinkNow();
+}
+
+/* ---------- Оглядывается на резкий звук ----------
+   Микрофон у телефона один, откуда звук — не понять. Поэтому Бипо оглядывается
+   по сторонам и ищет лицо камерой; нашёл — смотрит на человека. */
+var searchUntil=0, searchFound=false;
+function lookAround(){
+  var t=now();
+  searchUntil=t+2400;searchFound=false;
+  if(face&&t-faceAt<800){searchFound=true;return;}               // человек и так виден
+  var path=[[-.85,-.1,250],[.85,-.1,1000],[0,0,1800]];
+  path.forEach(function(p){setTimeout(function(){
+    if(searchFound||music.on)return;
+    gazeT.x=p[0];gazeT.y=p[1];
+  },p[2]);});
+}
+
 var heardEl=null, heardTimer=null;
 function showHeard(t){
   if(!heardEl){heardEl=document.createElement('div');
@@ -710,6 +785,7 @@ function onFace(v){
   if(f.size>.45&&t-lastClose>20000&&emo!=='asleep'){   // очень близко
     lastClose=t;setEmo('surprised',900,true,'curious');
   }
+  if(t<searchUntil&&!searchFound&&emo!=='asleep'){searchFound=true;setEmo('happy',1200,false);}
   face=f;faceAt=t;
 }
 function eyesStatus(){
@@ -730,7 +806,7 @@ function wakeLabel(){return wakeAt<0?'выкл':(Math.floor(wakeAt/60)+':'+('0'+
 function enterNight(silent){
   nightMode=true;store('bipoNight','1');
   try{if(wl){wl.release();wl=null;}}catch(e){}
-  face=null;parrotWaiting=false;zs=[];
+  face=null;parrotWaiting=false;zs=[];music.on=false;bob=0;
   setEmo('asleep',0,false);
   if(NATIVE&&NATIVE.night)NATIVE.night(true,wakeAt);
   if(!silent)tone(500,250,.6,'sine',.06);
@@ -779,7 +855,7 @@ function update(dt){
     gazeT.x=clamp(face.x*2.6,-1,1);gazeT.y=clamp(face.y*2.2,-.9,.9);
     nextSaccade=t+rnd(700,1500);
   }
-  if(!down&&t>nextSaccade&&t>dancing){
+  if(!down&&t>nextSaccade&&t>dancing&&t>searchUntil){
     nextSaccade=t+rnd(900,3500);
     if(Math.random()<.45){gazeT.x=0;gazeT.y=0;}
     else{gazeT.x=rnd(-.9,.9);gazeT.y=rnd(-.5,.5);}
@@ -806,6 +882,7 @@ function update(dt){
   for(var i=zs.length-1;i>=0;i--){zs[i].a+=dt/2600;if(zs[i].a>=1)zs.splice(i,1);}
 
   micUpdate(dt);
+  musicUpdate(dt);
 }
 
 /* ---------- Рисование ---------- */
@@ -840,7 +917,8 @@ function drawEye(cx,cy,s,isLeft,ew0,eh0,bf,t){
   var persp=1+(isLeft?-1:1)*gaze.x*.14;
   var ew=ew0*s.w*persp, eh=Math.max(2,eh0*s.h*bf);
   var gx=gaze.x*ew0*.45, gy=gaze.y*eh0*.3;
-  var x=cx-ew/2+gx, y=cy-eh/2+s.dy*H+gy;
+  eh*=1-bob*.1;
+  var x=cx-ew/2+gx, y=cy-eh/2+s.dy*H+gy+bob*H*.03;
   var special=(EXPR[emo]||{}).special;
   g.fillStyle=COLOR;g.strokeStyle=COLOR;
   setGlow(ew0*.16);

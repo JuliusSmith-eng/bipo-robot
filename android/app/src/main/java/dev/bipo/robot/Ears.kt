@@ -23,8 +23,11 @@ import kotlin.math.sqrt
  *  - "parrot": the next thing somebody says is recognized as free text (the whole
  *    dictionary of the model, not only commands), so Bipo can repeat it with its own voice.
  *
+ *  - music: [Beat] finds the beat of music; while music plays, speech recognition rests
+ *    (music would keep it busy for nothing, and Bipo is dancing anyway).
+ *
  * Events go to [onEvent]: ("ears", "loading|ready|error ..."), ("level", "0.0123"), ("heard", "привет"),
- * ("said", "любой текст" or "" if nothing was understood).
+ * ("said", "любой текст" or "" if nothing was understood), ("music", "bpm,msToNextBeat,strength" or "off").
  */
 class Ears(private val context: Context, private val onEvent: (String, String) -> Unit) {
 
@@ -45,6 +48,7 @@ class Ears(private val context: Context, private val onEvent: (String, String) -
     private var clip: Clip? = null
     private val clipPreroll = ArrayDeque<ShortArray>()
     private var freeRecognizer: Recognizer? = null      // no phrase list: understands any words
+    private val beat = Beat()
 
     /** Understand the next phrase somebody says (waits up to ~6 s, listens up to ~4 s). */
     fun recordClip() { clipRequest = true }
@@ -155,6 +159,7 @@ class Ears(private val context: Context, private val onEvent: (String, String) -
             var lastLoud = 0L
             // Old versions kept audio recordings of words; now only text is kept.
             File(context.filesDir, "parrot").deleteRecursively()
+            beat.reset()
             rec.startRecording()
             onEvent("ears", "ready")
             try {
@@ -179,6 +184,9 @@ class Ears(private val context: Context, private val onEvent: (String, String) -
 
                     // Parrot mode: record instead of recognizing.
                     if (clipRequest) { clipRequest = false; clip = Clip(); clipPreroll.clear(); active = false; recognizer?.reset() }
+                    // Music: find the beat. Bipo's own voice is not music, skip it.
+                    if (now >= muteUntil) beat.feed(buf, n)?.let { onEvent("music", it) }
+
                     val c = clip
                     if (c != null) {
                         if (now >= muteUntil) recordStep(c, buf.copyOf(n), now, loud, m)
@@ -187,8 +195,8 @@ class Ears(private val context: Context, private val onEvent: (String, String) -
 
                     val r = recognizer ?: continue
 
-                    // Do not listen to our own voice.
-                    if (now < muteUntil) { r.reset(); active = false; preroll.clear(); continue }
+                    // Do not listen to our own voice; rest while music plays.
+                    if (now < muteUntil || beat.music) { r.reset(); active = false; preroll.clear(); continue }
 
                     if (!loud) noiseFloor = noiseFloor * 0.95 + level * 0.05   // learn the room noise
                     if (loud) lastLoud = now
