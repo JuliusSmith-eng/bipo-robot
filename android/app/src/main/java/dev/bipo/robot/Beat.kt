@@ -12,7 +12,8 @@ import kotlin.math.max
  *     a sudden rise of loudness is an "onset" (a hit, a note);
  *  2. every 0.5 s: look for a repeating pattern in the last 5 s of onsets
  *     (autocorrelation). Music repeats at a steady tempo, speech and noise do not;
- *  3. when the pattern is strong (speech and noise never repeat like that), it is music:
+ *  3. a strong pattern, or a weaker one with the same tempo for 4 s, is music
+ *     (speech and noise never repeat like that):
  *     report tempo and the time to the next beat.
  *
  * [feed] returns an event for the face or null:
@@ -38,6 +39,10 @@ class Beat {
     var music = false
         private set
     private var lag = 0                         // beat period in 10 ms frames
+    private val recent = IntArray(8)            // last tempo estimates (periods)
+    private val recentR = DoubleArray(8)        // and their periodicity
+    private var recentPos = 0
+    private var recentN = 0
 
     /** Last check for debugging, "periodicity,bpm,loud%"; the reader sets it back to null. */
     @Volatile var info: String? = null
@@ -49,7 +54,7 @@ class Beat {
     fun reset() {
         java.util.Arrays.fill(onset, 0f); java.util.Arrays.fill(loud, false)
         pos = 0; filled = 0; hopN = 0; framesSinceCheck = 0
-        hits = 0; misses = 0; music = false; lag = 0
+        hits = 0; misses = 0; music = false; lag = 0; recentN = 0; recentPos = 0
     }
 
     fun feed(buf: ShortArray, n: Int): String? {
@@ -96,12 +101,12 @@ class Beat {
     private fun check(): String? {
         if (filled < 300) return null              // need 3 s of sound first
         val n = filled
-        // Something must be playing: at least 10% of the last 4 s above the room noise.
+        // Something must be playing: at least 3% of the last 4 s above the room noise.
         // (Far from the phone, drums are quiet between hits, so more is not required.)
         val m = 400.coerceAtMost(n)
         var loudCount = 0
         for (i in 0 until m) if (loud[(pos - 1 - i + size * 2) % size]) loudCount++
-        val sounding = loudCount > 0.1 * m
+        val sounding = loudCount >= 0.03 * m
 
         // Only sharp hits count: subtract the local average (0.25 s), so slow swells
         // of sound are not taken for beats. Then remove the overall average.
@@ -135,12 +140,24 @@ class Beat {
         }
         strength = bestR
         info = String.format(java.util.Locale.US, "%.2f,%.0f,%d", bestR, 6000.0 / max(1, bestLag), loudCount * 100 / m)
-        // Tested on drums, speech and noise at room loudness: music gives 0.7..1.0,
-        // speech at most 0.35, noise 0.2.
-        val musicLike = sounding && bestR > 0.45
+        // Drums give 0.7..1.0, speech at most 0.35, noise 0.2.
+        // Real songs without loud drums give only 0.2..0.45, but their tempo stays the same
+        // check after check, while for speech and noise it jumps around. Tuned on a log of
+        // real music, speech and silence recorded by the phone (no false dances in it).
+        recent[recentPos] = bestLag; recentR[recentPos] = bestR; recentPos = (recentPos + 1) % recent.size
+        if (recentN < recent.size) recentN++
+        val musicLike = if (music) {
+            // already dancing: keep going while the same tempo is still there
+            sounding && bestR > 0.1 && near(lag) >= 5
+        } else {
+            // (the tempo preference makes random sounds land near 120 BPM often, so the
+            // average periodicity must also be above what speech gives)
+            sounding && (bestR > 0.45 || (bestR > 0.18 && recentN == recent.size &&
+                near(bestLag) >= 7 && recentR.average() > 0.25))
+        }
         if (musicLike) {
-            // keep the tempo steady: small changes are noise
-            lag = if (lag != 0 && kotlin.math.abs(bestLag - lag) <= 2) lag else bestLag
+            // follow small tempo changes; a different tempo starts from scratch
+            lag = if (music) (if (kotlin.math.abs(bestLag - lag) <= 2) bestLag else lag) else bestLag
         }
         update(musicLike)?.let { return it }
         if (!music) return null
@@ -155,6 +172,13 @@ class Beat {
         }
         val msToNext = (lag - bestPhase) * 10
         return String.format(java.util.Locale.US, "%.1f,%d,%.2f", 6000.0 / lag, msToNext, bestR)
+    }
+
+    /** How many of the last 8 tempo estimates are within 20 ms of [l]. */
+    private fun near(l: Int): Int {
+        var c = 0
+        for (i in 0 until recentN) if (kotlin.math.abs(recent[i] - l) <= 2) c++
+        return c
     }
 
     /** Music starts after 3 good checks in a row (1.5 s) and stops after 4 bad ones (2 s). */
