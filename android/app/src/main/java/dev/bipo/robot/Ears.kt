@@ -186,6 +186,7 @@ class Ears(private val context: Context, private val onEvent: (String, String) -
                     if (clipRequest) { clipRequest = false; clip = Clip(); clipPreroll.clear(); active = false; recognizer?.reset() }
                     // Music: find the beat. Bipo's own voice is not music, skip it.
                     if (now >= muteUntil) beat.feed(buf, n)?.let { onEvent("music", it) }
+                    beat.info?.let { beat.info = null; onEvent("beatinfo", it) }       // for debugging
 
                     val c = clip
                     if (c != null) {

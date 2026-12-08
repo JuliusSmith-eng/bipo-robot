@@ -12,7 +12,7 @@ import kotlin.math.max
  *     a sudden rise of loudness is an "onset" (a hit, a note);
  *  2. every 0.5 s: look for a repeating pattern in the last 5 s of onsets
  *     (autocorrelation). Music repeats at a steady tempo, speech and noise do not;
- *  3. when the pattern is strong and the sound does not stop, it is music:
+ *  3. when the pattern is strong (speech and noise never repeat like that), it is music:
  *     report tempo and the time to the next beat.
  *
  * [feed] returns an event for the face or null:
@@ -39,7 +39,8 @@ class Beat {
         private set
     private var lag = 0                         // beat period in 10 ms frames
 
-    private var checks = 0
+    /** Last check for debugging, "periodicity,bpm,loud%"; the reader sets it back to null. */
+    @Volatile var info: String? = null
 
     /** Last estimate, for debugging: periodicity 0..1. */
     var strength = 0.0
@@ -81,7 +82,7 @@ class Beat {
         val ll = ln(el + 1e-9)
         val o = max(0.0, lf - prevFull) + max(0.0, ll - prevLow)
         prevFull = lf; prevLow = ll
-        val isLoud = e > floor * 4 && e > 2e-6
+        val isLoud = e > floor * 4 && e > 3e-7
         if (!isLoud) floor = floor * 0.99 + e * 0.01
         onset[pos] = o.toFloat()
         loud[pos] = isLoud
@@ -95,10 +96,12 @@ class Beat {
     private fun check(): String? {
         if (filled < 300) return null              // need 3 s of sound first
         val n = filled
-        // Sound must be (almost) continuous: speech has pauses.
+        // Something must be playing: at least 10% of the last 4 s above the room noise.
+        // (Far from the phone, drums are quiet between hits, so more is not required.)
+        val m = 400.coerceAtMost(n)
         var loudCount = 0
-        for (i in 0 until 400.coerceAtMost(n)) if (loud[(pos - 1 - i + size * 2) % size]) loudCount++
-        val continuous = loudCount > 0.75 * 400.coerceAtMost(n)
+        for (i in 0 until m) if (loud[(pos - 1 - i + size * 2) % size]) loudCount++
+        val sounding = loudCount > 0.1 * m
 
         // Only sharp hits count: subtract the local average (0.25 s), so slow swells
         // of sound are not taken for beats. Then remove the overall average.
@@ -131,11 +134,10 @@ class Beat {
             if (score > bestScore) { bestScore = score; bestLag = l; bestR = r }
         }
         strength = bestR
-        checks++
-        if (android.util.Log.isLoggable("BipoBeat", android.util.Log.DEBUG) || checks % 4 == 0)
-            android.util.Log.d("BipoBeat", String.format(java.util.Locale.US,
-                "r=%.2f bpm=%.0f loud=%d%% music=%b", bestR, 6000.0 / max(1, bestLag), loudCount / 4, music))
-        val musicLike = continuous && bestR > 0.3
+        info = String.format(java.util.Locale.US, "%.2f,%.0f,%d", bestR, 6000.0 / max(1, bestLag), loudCount * 100 / m)
+        // Tested on drums, speech and noise at room loudness: music gives 0.7..1.0,
+        // speech at most 0.35, noise 0.2.
+        val musicLike = sounding && bestR > 0.45
         if (musicLike) {
             // keep the tempo steady: small changes are noise
             lag = if (lag != 0 && kotlin.math.abs(bestLag - lag) <= 2) lag else bestLag
