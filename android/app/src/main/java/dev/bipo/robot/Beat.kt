@@ -13,7 +13,7 @@ import kotlin.math.max
  *     and chords give onsets, even when the total loudness hardly changes;
  *  2. every 0.5 s: look for a repeating pattern in the last 5 s of onsets
  *     (autocorrelation). Music repeats at a steady tempo, speech and noise do not;
- *  3. a strong pattern, or a weaker one with the same tempo for 4 s, is music
+ *  3. a strong pattern, or a weaker one with the same tempo for 8 s, is music
  *     (speech and noise never repeat like that):
  *     report tempo and the time to the next beat.
  *
@@ -53,8 +53,7 @@ class Beat {
     var music = false
         private set
     private var lag = 0                         // beat period in 10 ms frames
-    private val recent = IntArray(8)            // last tempo estimates (periods)
-    private val recentR = DoubleArray(8)        // and their periodicity
+    private val recent = IntArray(16)           // last tempo estimates (periods), 8 s
     private var recentPos = 0
     private var recentN = 0
 
@@ -183,19 +182,19 @@ class Beat {
         strength = bestR
         info = String.format(java.util.Locale.US, "%.2f,%.0f,%d", bestR, 6000.0 / max(1, bestLag), loudCount * 100 / m)
         // Drums and melodies give 0.7..1.0, speech at most 0.35, noise 0.2.
-        // Real songs without loud drums give only 0.2..0.45, but their tempo stays the same
-        // check after check, while for speech and noise it jumps around. Tuned on a log of
-        // real music, speech and silence recorded by the phone (no false dances in it).
-        recent[recentPos] = bestLag; recentR[recentPos] = bestR; recentPos = (recentPos + 1) % recent.size
+        // Quiet songs heard from across the room give only 0.1..0.45, but their tempo stays
+        // the same check after check, while for speech and noise it jumps around. Tuned on
+        // logs of real songs, speech and silence heard by the phone (no false dances).
+        recent[recentPos] = bestLag; recentPos = (recentPos + 1) % recent.size
         if (recentN < recent.size) recentN++
         val musicLike = if (music) {
             // already dancing: keep going while the same tempo is still there
-            sounding && bestR > 0.1 && near(lag) >= 5
+            sounding && bestR > 0.08 && near(lag, 8) >= 5
         } else {
-            // (the tempo preference makes random sounds land near 120 BPM often, so the
-            // average periodicity must also be above what speech gives)
-            sounding && (bestR > 0.45 || (bestR > 0.18 && recentN == recent.size &&
-                near(bestLag) >= 7 && recentR.average() > 0.25))
+            // Each check looks at 5 s, so even speech can keep one "tempo" for a few seconds;
+            // the same tempo for 8 s (longer than the window) is music.
+            sounding && (bestR > 0.45 || (bestR > 0.08 && recentN == recent.size &&
+                near(bestLag, 16) >= 12))
         }
         if (musicLike) {
             // follow small tempo changes; a different tempo starts from scratch
@@ -216,10 +215,13 @@ class Beat {
         return String.format(java.util.Locale.US, "%.1f,%d,%.2f", 6000.0 / lag, msToNext, bestR)
     }
 
-    /** How many of the last 8 tempo estimates are within 20 ms of [l]. */
-    private fun near(l: Int): Int {
+    /** How many of the last [count] tempo estimates are within 20 ms of [l]. */
+    private fun near(l: Int, count: Int): Int {
         var c = 0
-        for (i in 0 until recentN) if (kotlin.math.abs(recent[i] - l) <= 2) c++
+        for (j in 1..minOf(count, recentN)) {
+            val p = recent[(recentPos - j + recent.size) % recent.size]
+            if (kotlin.math.abs(p - l) <= 2) c++
+        }
         return c
     }
 
